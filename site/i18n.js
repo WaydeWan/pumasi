@@ -262,6 +262,7 @@ const TEXT = {
   'wait until the jobs of the day are done': ['Wait until the jobs of the day are done.', '오늘 일이 끝날 때까지 기다리세요.', '请等今天的活干完。'],
   'wait until the payment in progress is finished': ['Wait until the payment in progress is finished.', '진행 중인 결제가 끝날 때까지 기다리세요.', '请等正在进行的付款结束。'],
   'clear the market first and leave a bill unpaid': ['Clear the market first and leave a bill unpaid.', '먼저 셈을 하고 청구서 하나를 남겨 두세요.', '请先清账，并留一张没付的账单。'],
+  'wait until the scene is over': ['Wait until the scene is over.', '장면이 끝날 때까지 기다리세요.', '请等这一幕演完。'],
   lost: ['The demo has stopped. Start it again with npm run demo.', '데모가 멈췄습니다. npm run demo로 다시 시작하세요.', '演示已停止，请用 npm run demo 重新启动。'],
 };
 
