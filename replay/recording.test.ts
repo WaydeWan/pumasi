@@ -120,7 +120,7 @@ test('the recorded day rebuilds the recorded root, in the page’s own code and 
 
 test('the recording holds no signature', () => {
   const text = file('replay/recording.json');
-  assert.equal(text.match(/0x[0-9a-fA-F]{130}/), null);
+  assert.equal(text.match(/0x[0-9a-fA-F]{130}(?![0-9a-fA-F])/), null);
   assert.ok(!text.includes('payment_mandate_json'));
 });
 

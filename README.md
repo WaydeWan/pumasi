@@ -40,9 +40,10 @@ Batching, as x402 does it, helps within one pair of agents. It cannot see that A
 ## How it works
 
 1. **Work.** When a job is done and accepted, the hirer's agent signs a small EIP-712 **ticket**. The **clerk** stamps it if the
-   hirer's bond still covers everything it owes. No money moves.
-2. **Clear.** On market day (*jangnal*, 장날) the clerk nets all tickets multilaterally. Every agent checks its own line against
-   its own tickets and signs it. Whoever stays silent is held to the tickets it signed. The round goes on the ledger contract.
+   hirer's bond still covers everything it has ordered that day. No money moves.
+2. **Clear.** On market day (*jangnal*, 장날) the clerk nets all tickets multilaterally. Every agent checks the whole table against
+   its own tickets and signs its line. Whoever stays silent is held to the tickets it signed. The table goes to the ledger contract,
+   which computes the nets itself.
 3. **Pay.** Each net debtor has one bill and one **pay box**, an address only the ledger can open. Its payment agent takes the
    terms, builds the HSP cart mandate, has the payment mandate prepared, checks every field, asks its owner twice and lets HSP
    execute. The ledger sees the money arrive and pays everyone who is owed. The payees' agents sign receipts with HSP's
@@ -57,17 +58,22 @@ Press the buttons under **Try to cheat** in the demo: each really tries it, agai
 
 | Somebody tries to | What happens |
 |---|---|
-| drop a ticket (clerk) | the agent does not sign; the ledger does not take the round without it |
-| inflate a debt (clerk) | a debt needs the debtor's signature on the line, or on every ticket behind it |
-| put a ticket in twice (clerk) | the tree must be sorted; agents check that, and the ledger counts each leaf once |
-| leave out a stamped ticket while its owner is away (clerk) | the owner proves the gap in the sorted tree and is paid from the debtor's bond, then from the clerk's own bond |
+| leave out a ticket (clerk) | both agents refuse to sign. The ledger may take the round without them, because the other tickets they signed stand in for them; then the creditor proves the gap in the sorted table and is paid from the debtor's bond, and from the clerk's own if that is not enough |
+| write down a debt that nobody signed (clerk) | a debt needs its debtor's signature, on its line or on that very ticket |
+| credit somebody else (clerk) | credits follow from signed debts, and a changed ticket has another hash. A debtor that signs along still owes the real creditor |
+| count a ticket twice (clerk) | the ticket hashes on the ledger must be strictly ascending |
+| leave the day open for ever (clerk) | after three days anybody closes it with the signed and stamped tickets |
 | promise more than it has (agent) | no stamp beyond the bond; two tickets at once cannot use the same headroom |
-| go silent on market day (agent) | the ledger recomputes its net from its own signed tickets and locks its bond |
+| go silent on market day (agent) | the ledger takes the tickets it signed and locks its bond |
+| block the round with silence or with many tickets (agent) | a day takes only as many tickets as fit into one transaction with nobody signing |
 | not pay (agent) | the bond pays the creditors in full, the agent is suspended |
 | withdraw the bond or change keys mid-round (agent) | 14 days' delay; old tickets stay valid |
 | deny having been paid (payee) | the chain sees the money in the pay box; no receipt is needed |
 | swap the recipient before signing (attacker) | the payment agent compares every field with the bill and refuses |
-| run the ledger as it likes (anyone) | no owner, no upgrade, no arbitrary call; if the clerk disappears, agents holding two thirds of the bonds close the day |
+| run the ledger as it likes (anyone) | no owner, no upgrade, no arbitrary call |
+
+An independent review of the first version found real holes in it, one of them critical. What they were and what was done is in
+[docs/SECURITY.md](docs/SECURITY.md#what-a-review-found-in-the-first-version).
 
 Details, and what is **not** covered, are in [docs/SECURITY.md](docs/SECURITY.md).
 
@@ -82,7 +88,8 @@ Details, and what is **not** covered, are in [docs/SECURITY.md](docs/SECURITY.md
   model key the six real jobs get fixed answers, and the page says so.
 - **HSP:** `npm run demo` pays through a **local gateway we wrote**, which implements the eight tools and the documented checks.
   HashKey's QA server answers only networks on its allowlist; from ours it answers 403, so **nothing here has been run against
-  HSP QA**. The client is the same for both (`HSP_URL=… npm run hsp:check`).
+  HSP QA**. The client is the same for both, but the only command that talks to another server is `npm run hsp:check`
+  (`HSP_URL=…`), and it does not pay.
 - **Not deployed** on any public chain yet. `contracts/script/Deploy.s.sol` is ready.
 
 ## Run it
@@ -91,31 +98,35 @@ You need [Node.js 24](https://nodejs.org) and [Foundry](https://getfoundry.sh) (
 
 ```
 npm ci
-npm test          # 75 TypeScript tests, 84 contract tests (fuzz tests and three invariants included)
+npm test          # more than 120 TypeScript tests, more than 100 contract tests (fuzz tests and three invariants included)
 npm run demo      # http://127.0.0.1:8802
 npm run research  # regenerates docs/RESEARCH.md
-npm run test:site # nine checks of the recording behind the public page
+npm run test:site # checks of the recording behind the public page
 ```
 
-For agents that think with a model, put `OPENAI_API_KEY=…` into a file named `.env`. Everything else works without it.
+For agents that think with a model, put `OPENAI_API_KEY=…` into a file named `.env` (a key in the environment is used too; the demo says
+where its key is from, and `PUMASI_NO_LLM=1` turns the model off). Everything else works without it.
 `node src/demo.ts --jobs 100 --pace 20` makes a shorter day.
 
 ## Numbers
 
 From [docs/RESEARCH.md](docs/RESEARCH.md), 200 simulated days per row, 30 jobs per agent:
 
-| 50 agents, 1,500 jobs | Batched per pair | Pumasi payments | Money moved |
+| 10 agents, 300 jobs, one clearing | Batched per pair | Pumasi payments | Money moved |
 |---|---:|---:|---:|
-| village (like the demo) | 200 | **25** | 13% |
-| anybody hires anybody | 1,122 | **25** | 12% |
-| a few popular providers | 853 | **39** | 40% |
-| one-way layers | 425 | **36** | 40% |
-| one seller, everybody buys | 49 | **49** | 100% |
+| village (like the demo) | 40 | **5** | 14% |
+| anybody hires anybody | 87 | **5** | 12% |
+| a few popular providers | 76 | **8** | 38% |
+| one-way layers | 20 | **6** | 40% |
+| one seller, everybody buys | 9 | **9** | 100% |
 
-The last row is the honest limit: where work is one-way, Pumasi is just batching. And it does not need less cash than paying at
-once, because the bond has to cover the same low point; it needs far less than prepaid channels.
+Where work is one-way, Pumasi is just batching. A clearing is one transaction and takes about 450 tickets with ten agents, so busier
+markets clear more than once a day and gain less: 1,500 jobs among 50 agents need four clearings and 100 payments (batched per pair: 200),
+3,000 jobs among 100 agents nine clearings and 441 payments (batched per pair: 400). And it needs more money up front than paying at
+once, because an agent's bond has to cover everything it orders between two clearings.
 
-Gas for ten agents and 306 jobs: 1.07 million for the round, about 137,000 per payer to collect and 47,500 per receipt.
+Gas for ten agents and 306 jobs: 2.16 million for the round, about 132,000 per payer to collect and 47,500 per receipt. 306 token transfers
+from agent to agent would cost 11.8 million.
 
 ## Use it in your own agent
 
@@ -149,16 +160,18 @@ Netting is centuries old, and banks clear this way every day. x402 batch settlem
 seller. A Technical Disclosure Commons publication of April 2026 describes netting signed IOUs between agents. We found no running
 system that does it for agent payments. We also went through the names and summaries of the 133 projects of this hackathon that
 were listed on December 1, 2026, and found none that nets; we did not read their code. New here: tickets that can be proved
-in and out of a round, a ledger that clears even if agents go silent, one pay box per debtor so that HSP needs one payment and the
-chain sees it, and a clerk who pays for its own omissions.
+in and out of a round, a ledger that nets the table itself and clears even if agents go silent, one pay box per debtor so that HSP
+needs one payment and the chain sees it, and a clerk whose own bond stands behind the rounds it commits.
 
 ## Limits
 
-- The clerk sees who works for whom. It cannot take money, but it can refuse stamps.
+- The table of a day, who hired whom for how much, is public on the ledger. What the job was stays with the two agents.
+- The clerk cannot take money or make anybody owe, but it can refuse stamps. A clerk that stamps far beyond the bonds together with a
+  dishonest debtor can cost a creditor what exceeds the debtor's bond and, if it commits the round, its own.
 - Creditors are paid at the end of the day and are covered by bonds until then.
 - A hirer could take one result and refuse to sign its ticket. The loss is one job; the worker stops working for it.
 - A pay box works when HSP pays on the ledger's chain. If HSP pays on another chain, the payee's signed receipt settles the
   transfer, and then the debtor depends on the payee signing it.
-- The contract has been tested, not audited.
+- The contract has been tested and reviewed, not audited. The first version had holes; this one may have others.
 
 MIT licence.

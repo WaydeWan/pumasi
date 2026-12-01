@@ -4,7 +4,7 @@ import { checkBook, readRound } from './verify.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const CHEATS = ['drop', 'inflate', 'overissue', 'silent', 'recipient', 'omit', 'default'];
+const CHEATS = ['drop', 'inflate', 'overissue', 'silent', 'recipient', 'redirect', 'default'];
 const STATUSES = ['payment-submitted', 'payment-verified', 'payment-processing', 'payment-included', 'payment-safe', 'payment-finalized'];
 
 let S; // what the server knows
@@ -70,8 +70,8 @@ function renderFacts() {
 
 const approvals = (bill) => {
   if (bill.payment) return bill.payment.approvals;
-  const steps = bill.steps.map((s) => s.name);
-  return (steps.includes('sign') ? 1 : 0) + (steps.includes('submit_payment') ? 1 : 0);
+  if (bill.status === 'approve-submit') return 1;
+  return bill.steps.some((s) => s.name === 'sign') ? 2 : 0;
 };
 
 function renderStatus() {
@@ -135,7 +135,7 @@ function jobRow(job) {
   const kind = job.live ? (job.live.by === 'model' ? t('liveBy', { model: S.model ?? '' }) : t('liveRules')) : t('simulated');
   li.innerHTML = `<div class="row"><span class="who">${t('hired', { hirer: esc(name(job.hirer)), provider: esc(name(job.provider)) })}</span>
     <span class="kind">${t(job.kind)}</span><b>${job.cents}¢</b>
-    <span class="mark">${job.rejected === 'not-accepted' ? t('notAccepted') : job.rejected ? t('notStamped', { code: esc(job.rejected) }) : `✓ ${t('stamped')}`}</span><em>${esc(kind)}</em></div>`;
+    <span class="mark">${job.rejected === 'not-accepted' ? t('notAccepted') : job.rejected === 'no-deal' ? t('noDeal') : job.rejected ? t('notStamped', { code: esc(job.rejected) }) : `✓ ${t('stamped')}`}</span><em>${esc(kind)}</em></div>`;
   if (job.live) {
     const l = job.live;
     const talk = document.createElement('dl');
@@ -156,7 +156,7 @@ function lineRow(id) {
   li.innerHTML = `<span class="who">${both(id)}</span>
     <span class="n">${line ? t('tickets', { n: line.tickets }) : t('waiting')}</span>
     <b class="${line && Number(line.net) < 0 ? 'neg' : 'pos'}">${line ? signedUsd(line.net) : ''}</b>
-    <span class="mark">${line ? (line.signed ? `✓ ${t('signed')} <code>${short(line.sig, 6)}</code>` : `✗ ${t('refused')}`) : '…'}</span>`;
+    <span class="mark">${line ? (line.signed ? `✓ ${t('signed')} <code>${esc(line.sig)}</code>` : `✗ ${t('refused')}`) : '…'}</span>`;
   return li;
 }
 
@@ -170,7 +170,7 @@ function renderBills() {
   const before = pane.scrollTop;
   pane.innerHTML = `
     <h2>${done ? t('doneTitle') : t('committedTitle', { jobs: r.tickets, payments: S.bills.length })}</h2>
-    <p class="lead">${done ? t('doneBody') : t('committedBody')}</p>
+    <p class="lead">${done ? t(S.replay ? 'doneBodyReplay' : 'doneBody') : t('committedBody')}</p>
     ${done ? compare() : ''}
     <div class="round"><span>${t('roundOn')}</span><code>${t('day', { n: r.day })}</code><code title="${esc(r.root)}">root ${short(r.root, 10)}</code>
       <code title="${esc(r.tx)}">tx ${short(r.tx, 10)}</code><code>${r.gas.toLocaleString('en')} ${t('gas')}</code></div>
@@ -198,6 +198,7 @@ function billRow(bill) {
     <span class="state">${bill.status === 'paid' ? '✓ ' : ''}${t(`st_${bill.status}`)}</span>
     ${bill.status === 'open' || bill.status === 'failed' ? `<button type="button" class="paybtn" data-pay="${bill.debtor}">${bill.status === 'failed' ? t('payAgain') : t('pay')}</button>` : `<button type="button" class="more" data-more="${bill.debtor}" aria-expanded="${active}">${active ? '−' : '+'}</button>`}</div>
     <p class="outs">${bill.payouts.map((p) => `${t('to', { name: esc(name(p.to)) })} ${usd(p.amount)}${p.receipt ? ' ✓' : ''}`).join(' · ')}</p>
+    ${bill.status === 'open' || bill.status === 'failed' ? `<p class="order">${t('orderLine', { team: esc(S.team), box: `<code title="${esc(bill.box)}">${short(bill.box, 8)}</code>`, amount: usd(bill.total) })}</p>` : ''}
     ${bill.error ? `<p class="err">${bill.error === 'declined' ? t('declined') : esc(bill.error)}</p>` : ''}`;
   if (active && bill.steps.length) li.append(timeline(bill));
   if (bill.status === 'approve-sign' || bill.status === 'approve-submit') li.append(card(bill));
@@ -251,8 +252,8 @@ function timeline(bill) {
   box.innerHTML = `<h4>${t('timeline')}</h4><ol>${rows.join('')}</ol>
     ${o ? `<details ${bill.status === 'paid' ? 'open' : ''}><summary>${t('fields')}</summary><dl>${field('merchant_name', S.team)}${field('cart_mandate.contents.id', o.cart_mandate?.id)}
     ${field('payment_request_id', o.payment_request_id)}${field('flow_id', o.flow_id)}${field('pay_to', p?.pay_to)}${field('payer', p?.payer)}
-    ${field('token_total_raw', p?.token_total_raw)}${field('cart_hash', p?.cart_hash)}${field('eip712.primaryType', p?.eip712?.primaryType)}
-    ${field('eip712.message.nonce', p?.eip712?.message?.nonce)}${field('quote_expires_at', p?.quote_expires_at)}
+    ${field('token_total_raw', p?.token_total_raw)}${field('cart_hash', p?.cart_hash)}${field('eip712.primaryType', p?.primary_type)}
+    ${field('eip712.message.nonce', p?.nonce)}${field('quote_expires_at', p?.quote_expires_at)}
     ${field('tx_signature', bill.payment?.txHash)}${field('attribution_verified', bill.payment ? String(bill.payment.attributionVerified) : '')}</dl></details>` : ''}`;
   return box;
 }
@@ -293,7 +294,7 @@ const whyNot = (kind) => {
   if (S.bills.some((b) => !['open', 'paid', 'failed'].includes(b.status))) return 'need_wait';
   if (kind === 'default') return S.phase === 'committed' && S.bills.some((b) => b.status !== 'paid') ? '' : 'need_bill';
   if (S.phase !== 'open' || !S.jobs.some((j) => !j.rejected)) return 'need_open';
-  return S.busy && (S.replay || kind === 'overissue') ? 'need_rest' : '';
+  return S.busy && (S.replay || kind === 'overissue' || kind === 'drop') ? 'need_rest' : '';
 };
 
 let cheatsDrawn = '';
@@ -302,7 +303,7 @@ function renderCheats(fresh = null) {
   if (key === cheatsDrawn) return; // a scene that is still coming in is left alone
   cheatsDrawn = key;
   const box = $('#cheats');
-  box.innerHTML = `<p class="lead">${t('cheatIntro')}</p><ol class="tricks"></ol>`;
+  box.innerHTML = `<p class="lead">${t(S.replay ? 'cheatIntroReplay' : 'cheatIntro')}</p><ol class="tricks"></ol>`;
   for (const kind of CHEATS) {
     const li = document.createElement('li');
     const result = cheatResults.get(kind);
@@ -342,7 +343,7 @@ async function showBook(id) {
   const book = await (await fetch(`/api/agents/${id}/book`)).json();
   // The root comes from the chain itself; only if that cannot be reached, from what the server says.
   if (book.onChain) book.onChain = await readRound(S.chain, book.day).catch(() => ({ ...book.onChain, viaServer: true }));
-  booksSeen = book;
+  booksSeen = { ...book, check: checkBook(book, S.chain, (x) => agent(x).account) };
   renderBook();
   if (!dialog.open) dialog.showModal();
 }
@@ -351,7 +352,7 @@ function renderBook() {
   if (!bookOf || !booksSeen) return;
   const a = agent(bookOf);
   const book = booksSeen;
-  const check = checkBook(book);
+  const { check } = book;
   const rows = (list, other) => list.map((x) => `<li><span>${esc(name(x[other]))}</span><em>${x.job ? t(x.job) : ''}</em><b>${x.cents}¢</b><code title="${esc(x.hash)}">${short(x.hash, 8)}</code></li>`).join('');
   const work = book.tickets.filter((x) => x.creditor === bookOf);
   const hired = book.tickets.filter((x) => x.debtor === bookOf);
@@ -364,10 +365,10 @@ function renderBook() {
       <div><dt>${t('bond')}</dt><dd>${usd(a.bond)}</dd></div><div><dt>${t('headroom')}</dt><dd>${usd(a.headroom)}</dd></div><div><dt>${t('wallet')}</dt><dd>${usd(a.wallet)}</dd></div></dl>
     <div class="columns"><section><h3>${t('earned')} <b class="pos">+${cents(sum(work))}</b></h3><ol>${rows(work, 'debtor')}</ol></section>
       <section><h3>${t('spent')} <b class="neg">−${cents(sum(hired))}</b></h3><ol>${rows(hired, 'creditor')}</ol></section></div>
-    <section class="proof"><h3>${t('verify')}</h3>${check ? `<ul>${line(check.sorted, t('v_sorted', { n: check.count }))}
+    <section class="proof"><h3>${t('verify')}</h3>${check ? `<ul>${line(check.hashes, t('v_hashes', { n: check.count }))}${line(check.sorted, t('v_sorted'))}
       ${line(check.root, check.onLedger ? t(S.replay ? 'v_replay' : book.onChain.viaServer ? 'v_server' : 'v_root') : t('v_wait'))}
-      ${line(check.proofs === book.tickets.length, t('v_proofs', { n: check.proofs }))}
-      ${line(check.netOk, t('v_net', { net: plusMinus(check.net) }))}</ul>` : `<p>${t('verifyLater')}</p>`}</section></form>`;
+      ${line(check.ownOk, t('v_own', { n: check.own, name: esc(a.en) }))}
+      ${line(check.netOk, t('v_net', { net: plusMinus(check.net), name: esc(a.en) }))}</ul>` : `<p>${t('verifyLater')}</p>`}</section></form>`;
 }
 
 // ------------------------------------------------------------------ everything
