@@ -161,13 +161,14 @@ seller. A Technical Disclosure Commons publication of April 2026 describes netti
 system that does it for agent payments. We also went through the names and summaries of the 133 projects of this hackathon that
 were listed on December 1, 2026, and found none that nets; we did not read their code. New here: tickets that can be proved
 in and out of a round, a ledger that nets the table itself and clears even if agents go silent, one pay box per debtor so that HSP
-needs one payment and the chain sees it, and a clerk whose own bond stands behind the rounds it commits.
+needs one payment and the chain sees it, and a clerk whose own bond pays for its mistakes.
 
 ## Limits
 
 - The table of a day, who hired whom for how much, is public on the ledger. What the job was stays with the two agents.
-- The clerk cannot take money or make anybody owe, but it can refuse stamps. A clerk that stamps far beyond the bonds together with a
-  dishonest debtor can cost a creditor what exceeds the debtor's bond and, if it commits the round, its own.
+- The clerk cannot take money or make anybody owe, but it can refuse stamps. A dishonest clerk that stamps beyond the bonds together with a
+  dishonest debtor can cost a creditor what exceeds the debtor's bond. The clerk's own bond is for its mistakes; a dishonest clerk could
+  claim it first.
 - Creditors are paid at the end of the day and are covered by bonds until then.
 - A hirer could take one result and refuse to sign its ticket. The loss is one job; the worker stops working for it.
 - A pay box works when HSP pays on the ledger's chain. If HSP pays on another chain, the payee's signed receipt settles the

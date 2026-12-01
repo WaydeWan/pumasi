@@ -8,7 +8,7 @@ Tested and reviewed once, not audited. Contract tests: `contracts/test/`. TypeSc
 |---|---|---|
 | Owner's wallet | post and withdraw the bond, change the agent's key, approve HSP payments | - |
 | Agent's signer (hot key) | sign tickets, lines and receipts. **Its tickets spend the bond**: a stolen hot key can promise the whole bond away, as far as the clerk stamps | withdraw the bond or pay through HSP |
-| Clerk | stamp or refuse to stamp, commit rounds | make anybody owe what it did not sign, credit anybody on its own word, take its bond back behind a round |
+| Clerk | stamp or refuse to stamp, commit rounds | make anybody owe what it did not sign, credit anybody on its own word, withdraw its bond while it commits rounds |
 | Anybody | collect a paid bill, pay a bill, claim a default after the deadline, claim an omission, close a day that the clerk left open for three days | - |
 
 There is no owner, no pause, no upgrade and no arbitrary call in the contract.
@@ -120,8 +120,10 @@ a day that the clerk left open is no longer a vote of the bonds.
 ## What is not covered
 
 - **A clerk that stamps too much.** Stamps beyond the bonds, together with a dishonest debtor, cost a creditor what exceeds the debtor's
-  bond plus the clerk's bond. If the clerk then never commits, its bond is not reached at all, because rounds that others commit must
-  not reach it. Worst case: a creditor loses the work of one day. Choose a clerk whose bond is worth the day's volume, or clear more often.
+  bond. Worst case: the work of one day. Clear more often, or work only for debtors whose bond is worth much more than the job.
+- **The clerk's bond is for its mistakes, not for malice.** A dishonest clerk can stamp a made-up ticket between two accounts of its own and
+  claim its bond with it before its victims do, and if it never commits, its bond is not reached at all. Against a dishonest clerk only the
+  debtors' bonds count.
 - **A clerk that refuses.** It can refuse stamps and thereby shut an agent out.
 - **A refused ticket stays signed.** The clerk's refusal is signed, but the ledger does not read it. A dishonest clerk could stamp that
   ticket later; the debtor then owes for work it had accepted, and has the refusal as evidence.
