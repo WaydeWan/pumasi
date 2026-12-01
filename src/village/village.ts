@@ -125,7 +125,7 @@ export class Village extends EventEmitter {
     Object.assign(this, { jobs: [], lines: [], draft: undefined, round: undefined, roundData: undefined, bills: [] });
     this.setPhase('open');
     const random = seeded(seed + this.day);
-    const real = live ? LIVE_JOBS.map(job => this.liveJob(job)) : [];
+    const real = Promise.allSettled(live ? LIVE_JOBS.map(job => this.liveJob(job)) : []);
     this.running = jobs;
     for (let i = 0; i < jobs && !this.stopped && this.phase === 'open'; i++) {
       const job = simulateJob(random);
@@ -136,8 +136,9 @@ export class Village extends EventEmitter {
       const pace = this.paceMs * (i < 12 ? 4 : i < 40 ? 2 : 1);
       if (pace > 0) await new Promise(done => setTimeout(done, pace));
     }
-    await Promise.all(real);
+    const failed = (await real).find(r => r.status === 'rejected');
     this.running = 0;
+    if (failed) throw failed.reason;
     this.tell('rush-over', { jobs: this.jobs.length });
   }
 
@@ -412,6 +413,7 @@ export class Village extends EventEmitter {
     }
     if (kind === 'overissue') {
       if (this.phase !== 'open') throw new Error('open the market first');
+      if (this.running) throw new Error('wait until the jobs of the day are done');
       const greedy = this.poorest(fresh());
       const { agent, account } = this.member(greedy);
       const info = (await market.ledger.agent(account))!;
@@ -419,14 +421,13 @@ export class Village extends EventEmitter {
       const amount = left - (left % CENT) + CENT;
       const other = VILLAGERS.find(v => v.id !== greedy)!.id;
       say(greedy, 'limit', true, { bond: showUsd(info.headroom), left: showUsd(left) });
-      const signed = await agent.issue({ creditor: this.member(other).account, amount, day: market.clerk.day, job: { kind: 'too much' } });
+      const order = { creditor: this.member(other).account, amount, day: market.clerk.day, job: { kind: 'too much' } };
       say(greedy, 'tooMuch', true, { amount: showUsd(amount), other });
       try {
-        await market.clerk.stamp(signed);
+        await agent.hire(order, signed => market.clerk.stamp(signed));
       } catch (error) {
         say('clerk', 'noStamp', false, { error: (error as TicketRejected).code, owed: showUsd(amount - market.clerk.net(account)), bond: showUsd(info.headroom) });
       }
-      agent.withdraw(signed.ticket);
       return;
     }
     if (kind === 'silent') {

@@ -272,7 +272,7 @@ function renderAction() {
 function alertLine(error) {
   const p = document.createElement('p');
   p.className = 'err';
-  p.textContent = error.message;
+  p.textContent = t(error.message);
   $('#action').append(p);
   setTimeout(() => p.remove(), 6000);
 }
@@ -292,7 +292,7 @@ function renderCheats(fresh = null) {
     li.className = kind === fresh ? 'fresh' : '';
     li.innerHTML = `<button type="button" data-cheat="${kind}" ${trying ? 'disabled' : ''}>${t(`c_${kind}`)}</button>
       ${trying === kind ? `<p class="trying">${t('trying')}</p>` : ''}
-      ${result?.error ? `<p class="err">${esc(result.error)}</p>` : ''}
+      ${result?.error ? `<p class="err">${esc(t(result.error))}</p>` : ''}
       ${result?.steps ? `<ul>${result.steps.map((s, i) => `<li class="${s.ok ? '' : 'no'}" style="--n:${i}"><b>${esc(agent(s.who)?.en ?? t(s.who))}</b> ${esc(sentence(s))}</li>`).join('')}</ul><p class="verdict" style="--n:${result.steps.length}">${t(result.verdict)}</p>` : ''}`;
     $('.tricks', box).append(li);
   }

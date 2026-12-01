@@ -104,6 +104,7 @@ describe('a whole village day', { skip }, () => {
     assert.equal(village.phase, 'open');
     assert.equal(village.jobs.length, 100 + LIVE_JOBS.length);
     assert.equal(village.jobs.filter(j => j.live).length, LIVE_JOBS.length);
+    assert.deepEqual(village.jobs.filter(j => j.rejected), []); // six live jobs at the same moment among them
     assert.equal(Object.values(village.nets()).reduce((a, b) => a + b, 0), 0);
     assert.deepEqual((await village.state()).agents.map(a => a.wallet), wallets);
     await assert.rejects(village.openDay(), /already open/);

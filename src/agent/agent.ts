@@ -17,6 +17,8 @@ export class Refusal extends Error {
   }
 }
 
+export type Order = { creditor: Address; amount: bigint; day: bigint; job: unknown };
+
 /** One participant. This class is the whole SDK: a book of tickets and five signatures.
  *
  * - `account` is the wallet that owns the bond and pays or receives through HSP. The agent never holds its key.
@@ -30,6 +32,7 @@ export class PumasiAgent {
   private readonly signerOf: (account: Address) => Address | undefined;
   private readonly book = new Map<Hex, StampedTicket>();
   private readonly issued = new Map<bigint, bigint>();
+  private orders: Promise<unknown> = Promise.resolve();
   private readonly paidThroughHsp = new Set<string>();
 
   constructor(options: {
@@ -49,9 +52,30 @@ export class PumasiAgent {
   }
 
   // ---------------------------------------------------------------- as the one who hires
-  /** Signs the ticket for an accepted job. */
-  async issue(order: { creditor: Address; amount: bigint; day: bigint; job: unknown }): Promise<SignedTicket> {
+  /** Signs the ticket for an accepted job and has it stamped. Orders go one after another, because the clerk takes an agent's
+   * tickets in the order of their numbers. If the clerk says no, the number is free again. The clerk gives the same stamp for
+   * the same ticket, so `stamp` may ask again if an answer gets lost. */
+  hire(order: Order, stamp: (signed: SignedTicket) => Promise<StampedTicket>): Promise<StampedTicket> {
+    const result = this.orders.then(async () => {
+      const signed = await this.issue(order);
+      let stamped: StampedTicket;
+      try {
+        stamped = await stamp(signed);
+      } catch (error) {
+        this.withdraw(signed.ticket);
+        throw error;
+      }
+      await this.keep(stamped);
+      return stamped;
+    });
+    this.orders = result.catch(() => {});
+    return result;
+  }
+
+  /** Signs the ticket for an accepted job. The number is taken at once, before anything else can ask for one. */
+  async issue(order: Order): Promise<SignedTicket> {
     const seq = (this.issued.get(order.day) ?? 0n) + 1n;
+    this.issued.set(order.day, seq);
     const ticket: Ticket = {
       debtor: this.account,
       creditor: lower(order.creditor),
@@ -61,9 +85,7 @@ export class PumasiAgent {
       job: jobHash(order.job),
     };
     const hash = hashTicket(this.domain, ticket);
-    const signed = { ticket, hash, debtorSig: await signHash(this.signerKey, hash) };
-    this.issued.set(order.day, seq);
-    return signed;
+    return { ticket, hash, debtorSig: await signHash(this.signerKey, hash) };
   }
 
   /** The clerk turned the ticket down, so its number is free again. */

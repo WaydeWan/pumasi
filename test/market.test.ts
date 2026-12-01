@@ -125,12 +125,16 @@ describe('a market on a local chain', { skip }, () => {
     await assert.rejects(trade(market, 0, 2, usd('0.01')), /would owe/);
   });
 
-  test('two tickets at once cannot use the same headroom', async () => {
+  test('orders at the same moment: numbers without a gap, and no headroom used twice', async () => {
+    const orders = [...Array(12).keys()];
+    const results = await Promise.allSettled(orders.map(i => trade(market, 3, i % 2, i === 5 ? usd('500') : usd('0.10'))));
+    assert.deepEqual(results.map(r => r.status === 'fulfilled'), orders.map(i => i !== 5));
+    assert.deepEqual(market.members[3].agent.tickets(1n).map(t => Number(t.ticket.seq)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     const debtor = market.members[0].agent;
     const a = await debtor.issue({ creditor: market.members[1].account, amount: usd('12'), day: 1n, job: 1 });
     const b = await debtor.issue({ creditor: market.members[2].account, amount: usd('12'), day: 1n, job: 2 });
-    const results = await Promise.allSettled([market.clerk.stamp(a), market.clerk.stamp(b)]);
-    assert.deepEqual(results.map(r => r.status), ['fulfilled', 'rejected']);
+    const both = await Promise.allSettled([market.clerk.stamp(a), market.clerk.stamp(b)]);
+    assert.deepEqual(both.map(r => r.status), ['fulfilled', 'rejected']);
   });
 
   test('open transfers and a leaving bond shrink the headroom', async () => {
@@ -157,8 +161,10 @@ describe('a market on a local chain', { skip }, () => {
     const second = { ...good.ticket, seq: 2n };
     const hash = hashTicket(market.domain, second);
     await assert.rejects(market.clerk.stamp({ ticket: second, hash, debtorSig: await signHash((await import('../src/chain/setup.ts')).demoKey('agent 0'), hash) }), code('bad-seq'));
-    await market.clerk.stamp(good);
-    await assert.rejects(market.clerk.stamp(good), code('bad-seq'));
+    const first = await market.clerk.stamp(good);
+    assert.deepEqual(await market.clerk.stamp(good), first); // an answer that got lost can be asked for again
+    assert.equal(market.clerk.list().length, 1);
+    assert.equal(market.clerk.net(a.account), -usd('1'));
   });
 
   test('an agent keeps only tickets that are signed, stamped and its own', async () => {

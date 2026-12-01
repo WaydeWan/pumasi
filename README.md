@@ -118,10 +118,10 @@ The SDK is one class. An agent needs a hot key, the ledger address and the clerk
 
 ```ts
 const agent = new PumasiAgent({ account, signerKey, domain, clerk, signerOf });
-const signed = await agent.issue({ creditor, amount: 40_000n, day, job });  // 4 cents, job = terms + result + acceptance
-const stamped = await clerk.stamp(signed);                                  // refused if the bond does not cover it
-await agent.keep(stamped);                                                  // checks both signatures
-const line = await agent.signLine(statement, now);                          // throws with reasons if one cent is wrong
+const order = { creditor, amount: 40_000n, day, job };                          // 4 cents, job = terms + result + acceptance
+const ticket = await agent.hire(order, (signed) => clerk.stamp(signed));        // refused if the bond does not cover it
+await other.keep(ticket);                                                       // the provider checks both signatures
+const line = await agent.signLine(statement, now);                              // throws with reasons if one cent is wrong
 ```
 
 ## Where things are

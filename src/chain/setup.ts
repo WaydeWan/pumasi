@@ -94,16 +94,10 @@ export async function openMarket(chain: Chain, { agents, bond = 20n * USD, purse
 export async function trade(market: Market, from: number, to: number, amount: bigint, job: unknown = { note: 'job' }) {
   const debtor = market.members[from].agent;
   const creditor = market.members[to].agent;
-  const signed = await debtor.issue({ creditor: creditor.account, amount, day: market.clerk.day, job });
-  try {
-    const stamped = await market.clerk.stamp(signed);
-    await debtor.keep(stamped);
-    await creditor.keep(stamped);
-    return stamped;
-  } catch (error) {
-    debtor.withdraw(signed.ticket);
-    throw error;
-  }
+  const order = { creditor: creditor.account, amount, day: market.clerk.day, job };
+  const stamped = await debtor.hire(order, signed => market.clerk.stamp(signed));
+  await creditor.keep(stamped);
+  return stamped;
 }
 
 export async function chainNow(chain: Chain): Promise<bigint> {

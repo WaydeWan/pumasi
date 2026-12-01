@@ -73,7 +73,7 @@ export class Clerk {
 
   /** Stamps a ticket. The stamp says: after this ticket the debtor still owes no more than its bond covers, so
    * whoever works for it will be paid. Tickets are handled one after another, so two tickets cannot use the same
-   * headroom. */
+   * headroom. The same ticket again gets the same stamp and counts once. */
   stamp(signed: SignedTicket): Promise<StampedTicket> {
     const result = this.queue.then(() => this.stampNow(signed));
     this.queue = result.catch(() => {});
@@ -92,6 +92,8 @@ export class Clerk {
     if (hashTicket(this.domain, ticket).toLowerCase() !== hash.toLowerCase()) reject('bad-hash', 'the ticket hash is wrong');
     const signer = await recover(hash, debtorSig);
     if (!signer || !sameAddress(signer, debtor.signer)) reject('bad-signature', 'the debtor did not sign this ticket');
+    const known = this.list().find(x => x.hash.toLowerCase() === hash.toLowerCase());
+    if (known) return known;
 
     const debtorKey = `${ticket.day}/${lower(ticket.debtor)}`;
     const next = (this.seqs.get(debtorKey) ?? 0n) + 1n;
