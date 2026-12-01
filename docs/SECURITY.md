@@ -75,6 +75,14 @@ bill on the ledger before it shows the card, and refuses otherwise. `the payment
 ## What is not covered
 
 - **The clerk's privacy and availability.** It sees the graph of who works for whom and may refuse stamps.
+- **Many silent agents at once.** A round is one transaction and a ticket of a silent agent costs about 26,000 gas. With ten agents and
+  100 tickets everybody silent costs 5.1 million gas, with 40 agents and 400 tickets 24.7 million (`docs/RESEARCH.md`). In a bigger
+  market enough silent agents could push a round over the block gas limit. Keep markets small or close more often; splitting a round
+  over several transactions is not built.
+- **Who has the list of hashes.** The ledger holds only the root. Proving an omission needs the two neighbouring hashes. Every signer has
+  the full list, but if nobody hands it over, the agent that was away cannot prove it.
+- **Memory.** The SDK and the clerk keep their books in memory. A real agent must store its tickets and its counter, a real clerk its
+  tickets; the demo does not.
 - **One job of risk.** A hirer can take one result and not sign. Agents should stop working for it.
 - **The clerk's bond is a limit.** A clerk that stamps far beyond bonds, together with a colluding debtor, can cost its victims the part
   that exceeds the debtor's bond plus the clerk's bond. Choose a clerk whose bond is worth the day's volume, or close more often.

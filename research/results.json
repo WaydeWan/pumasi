@@ -399,44 +399,52 @@
    "tickets": 50,
    "transfers": 4,
    "payers": 2,
-   "commit": 581693,
+   "commit": 581717,
    "collect": 152954,
    "receipt": 47497,
-   "silent": 995683,
-   "silentTickets": 24
+   "silent": 995707,
+   "silentTickets": 24,
+   "allSilent": 2428853,
+   "allShown": 100
   },
   {
    "agents": 10,
    "tickets": 100,
    "transfers": 8,
    "payers": 6,
-   "commit": 1124358,
+   "commit": 1124370,
    "collect": 137009,
    "receipt": 47499,
-   "silent": 1553652,
-   "silentTickets": 24
+   "silent": 1553664,
+   "silentTickets": 24,
+   "allSilent": 5135082,
+   "allShown": 200
   },
   {
    "agents": 20,
    "tickets": 200,
    "transfers": 14,
    "payers": 11,
-   "commit": 2004403,
+   "commit": 2004391,
    "collect": 135507,
    "receipt": 47497,
-   "silent": 2341755,
-   "silentTickets": 16
+   "silent": 2341743,
+   "silentTickets": 16,
+   "allSilent": 10902639,
+   "allShown": 400
   },
   {
    "agents": 40,
    "tickets": 400,
    "transfers": 30,
    "payers": 20,
-   "commit": 3990536,
+   "commit": 3990500,
    "collect": 140769,
    "receipt": 47498,
-   "silent": 4372353,
-   "silentTickets": 19
+   "silent": 4372329,
+   "silentTickets": 19,
+   "allSilent": 24685481,
+   "allShown": 800
   }
  ],
  "transfer": 55720
