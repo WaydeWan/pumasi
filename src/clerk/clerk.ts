@@ -1,4 +1,4 @@
-import { hashLine, hashPlan, hashStamp, hashTicket, recover, signHash } from '../core/eip712.ts';
+import { hashLine, hashStamp, hashTicket, recover, signHash } from '../core/eip712.ts';
 import { TicketTree } from '../core/merkle.ts';
 import { netAll, settlementPlan, summarize, type DaySummary, type Nets } from '../core/netting.ts';
 import { lineOf } from '../core/statement.ts';
@@ -160,12 +160,7 @@ export class Clerk {
 
   /** The silent agent's own tickets, with proofs. */
   show(draft: Draft, agent: Address): Shown[] {
-    return this.list(draft.day)
-      .filter(x => sameAddress(x.ticket.debtor, agent) || sameAddress(x.ticket.creditor, agent))
-      .map(x => {
-        const index = draft.tree.indexOf(x.hash);
-        return { ticket: x.ticket, index, proof: draft.tree.proof(index), debtorSig: x.debtorSig, stamp: x.stamp };
-      });
+    return showTickets(this.list(draft.day), draft.tree, agent);
   }
 
   /** The round is on the ledger: the next day begins. */
@@ -174,4 +169,17 @@ export class Clerk {
   }
 }
 
-export const planHashOf = (round: Draft) => hashPlan(round.plan);
+/** What proves a silent agent's net: its tickets in tree order. Where it is the creditor no signature is needed. */
+export function showTickets(tickets: readonly StampedTicket[], tree: TicketTree, agent: Address): Shown[] {
+  return tickets
+    .filter(x => (sameAddress(x.ticket.debtor, agent) || sameAddress(x.ticket.creditor, agent)) && tree.indexOf(x.hash) >= 0)
+    .map(x => {
+      const index = tree.indexOf(x.hash);
+      const owes = sameAddress(x.ticket.debtor, agent);
+      return {
+        ticket: x.ticket, index, proof: tree.proof(index),
+        debtorSig: owes ? x.debtorSig : '0x' as Hex, stamp: owes ? x.stamp : '0x' as Hex,
+      };
+    })
+    .sort((a, b) => a.index - b.index);
+}

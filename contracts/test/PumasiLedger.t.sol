@@ -539,7 +539,10 @@ contract PumasiLedgerTest is Base {
         s[0] = shown(list[0], 0);
         s[1] = shown(list[3], 0);
         s[2] = shown(list[2], 2);
+        return inOrder(s);
     }
+
+    bytes32[] private nothing;
 
     function _round(PumasiLedger.Ticket[] memory list)
         private
@@ -569,9 +572,11 @@ contract PumasiLedgerTest is Base {
         p[1].shown = new PumasiLedger.Shown[](2);
         p[1].shown[0] = shown(list[0], 0);
         p[1].shown[1] = shown(list[1], 1);
+        p[1].shown = inOrder(p[1].shown);
         p[2].shown = new PumasiLedger.Shown[](2);
         p[2].shown[0] = shown(list[1], 1);
         p[2].shown[1] = shown(list[2], 2);
+        p[2].shown = inOrder(p[2].shown);
         p[3].shown = new PumasiLedger.Shown[](1);
         p[3].shown[0] = shown(list[3], 0);
         commit(root, 4, by, p, _plan());
@@ -591,21 +596,29 @@ contract PumasiLedgerTest is Base {
         PumasiLedger.Party[] memory p = parties(nets, root, 4, by, plan);
         p[0].sig = "";
         p[0].shown = _silent0(list);
-        p[0].shown[1].debtorSig = signDigest(CLERK_KEY, ledger.ticketHash(list[3]));
+        for (uint256 i; i < 3; ++i) {
+            if (p[0].shown[i].ticket.amount == 9 * USD) {
+                p[0].shown[i].debtorSig = signDigest(CLERK_KEY, ledger.ticketHash(list[3]));
+            }
+        }
         _rejected(_badSignature(0), root, 4, by, p, plan);
     }
 
     function testASilentTicketNeedsTheStamp() public {
         PumasiLedger.Ticket[] memory list = _tickets();
         (bytes32 root, uint64 by, PumasiLedger.Party[] memory p) = _round(list);
-        p[0].shown[0].stamp = signDigest(signerKeys[1], ledger.ticketHash(list[0]));
+        for (uint256 i; i < 3; ++i) {
+            if (p[0].shown[i].ticket.debtor == accounts[0]) {
+                p[0].shown[i].stamp = signDigest(signerKeys[1], ledger.ticketHash(list[0]));
+            }
+        }
         _rejected(abi.encodeWithSelector(PumasiLedger.BadStamp.selector), root, 4, by, p, _plan());
     }
 
     function testASilentTicketCannotBeCountedTwice() public {
         (bytes32 root, uint64 by, PumasiLedger.Party[] memory p) = _round(_tickets());
         p[0].shown[2] = p[0].shown[1];
-        _rejected(abi.encodeWithSelector(PumasiLedger.AlreadyCounted.selector), root, 4, by, p, _plan());
+        _rejected(abi.encodeWithSelector(PumasiLedger.NotSorted.selector), root, 4, by, p, _plan());
     }
 
     function testASilentTicketOfAnotherDayFails() public {
@@ -630,13 +643,15 @@ contract PumasiLedgerTest is Base {
         p[0].shown = new PumasiLedger.Shown[](2); // its income from agent 2 is left out
         p[0].shown[0] = shown(list[0], 0);
         p[0].shown[1] = shown(list[3], 0);
+        p[0].shown = inOrder(p[0].shown);
         _rejected(_badNet(0), root, 4, by, p, _plan());
     }
 
     function testAStrangersTicketCannotBeShown() public {
         PumasiLedger.Ticket[] memory list = _tickets();
         (bytes32 root, uint64 by, PumasiLedger.Party[] memory p) = _round(list);
-        p[0].shown[2] = shown(list[1], 1); // between agents 1 and 2
+        p[0].shown = new PumasiLedger.Shown[](1);
+        p[0].shown[0] = shown(list[1], 1); // between agents 1 and 2
         _rejected(_badNet(0), root, 4, by, p, _plan());
     }
 
@@ -854,12 +869,12 @@ contract PumasiLedgerTest is Base {
         _commitDay1(); // without it
         PumasiLedger.Gap memory gap = gapFor(ledger.ticketHash(missing));
         uint256 before = usdc.balanceOf(accounts[3]);
-        ledger.claimOmitted(missing, sig, stamp, gap);
+        ledger.claimOmitted(missing, sig, stamp, gap, nothing);
         assertEq(usdc.balanceOf(accounts[3]) - before, 4 * USD, "paid");
         assertEq(ledger.agentInfo(accounts[1]).bond, BOND - 4 * USD, "from the debtor's bond");
         assertEq(ledger.clerkBond(), 50 * USD, "clerk untouched");
         vm.expectRevert(PumasiLedger.AlreadyClaimed.selector);
-        ledger.claimOmitted(missing, sig, stamp, gap);
+        ledger.claimOmitted(missing, sig, stamp, gap, nothing);
     }
 
     function testTheClerksBondCoversWhatItStampedTooMuch() public {
@@ -869,7 +884,7 @@ contract PumasiLedgerTest is Base {
         _commitDay1();
         PumasiLedger.Gap memory gap = gapFor(ledger.ticketHash(missing));
         uint256 before = usdc.balanceOf(accounts[3]);
-        ledger.claimOmitted(missing, sig, stamp, gap);
+        ledger.claimOmitted(missing, sig, stamp, gap, nothing);
         assertEq(usdc.balanceOf(accounts[3]) - before, 30 * USD, "made whole");
         assertEq(ledger.agentInfo(accounts[1]).bond, 0, "debtor first");
         assertEq(ledger.clerkBond(), 40 * USD, "clerk pays the rest");
@@ -886,7 +901,7 @@ contract PumasiLedgerTest is Base {
             if (i > 0) (gap.left, gap.leftProof) = (leaves[i - 1], proofAt(i - 1));
             if (i < 4) (gap.right, gap.rightProof) = (leaves[i], proofAt(i));
             vm.expectRevert(PumasiLedger.BadProof.selector);
-            ledger.claimOmitted(t, sig, stamp, gap);
+            ledger.claimOmitted(t, sig, stamp, gap, nothing);
         }
     }
 
@@ -898,9 +913,9 @@ contract PumasiLedgerTest is Base {
         PumasiLedger.Gap memory gap = gapFor(ledger.ticketHash(fake));
         bytes memory bad = signDigest(signerKeys[3], ledger.ticketHash(fake));
         vm.expectRevert(_badSignature(1));
-        ledger.claimOmitted(fake, bad, stamp, gap);
+        ledger.claimOmitted(fake, bad, stamp, gap, nothing);
         vm.expectRevert(PumasiLedger.BadStamp.selector);
-        ledger.claimOmitted(fake, good, bad, gap);
+        ledger.claimOmitted(fake, good, bad, gap, nothing);
     }
 
     function testAnOmissionIsOnlyKnownAfterTheRound() public {
@@ -909,7 +924,7 @@ contract PumasiLedgerTest is Base {
         bytes memory stamp = stampOf(t);
         PumasiLedger.Gap memory gap;
         vm.expectRevert(PumasiLedger.WrongDay.selector);
-        ledger.claimOmitted(t, sig, stamp, gap);
+        ledger.claimOmitted(t, sig, stamp, gap, nothing);
     }
 
     function testAnOmissionFromAnEmptyRound() public {
@@ -918,7 +933,7 @@ contract PumasiLedgerTest is Base {
         bytes memory stamp = stampOf(t);
         commit(bytes32(0), 0, payBySoon(), new PumasiLedger.Party[](0), new PumasiLedger.Pay[](0));
         PumasiLedger.Gap memory gap;
-        ledger.claimOmitted(t, sig, stamp, gap);
+        ledger.claimOmitted(t, sig, stamp, gap, nothing);
         assertEq(ledger.agentInfo(accounts[1]).bond, BOND - 4 * USD, "paid");
     }
 
@@ -928,7 +943,7 @@ contract PumasiLedgerTest is Base {
         bytes memory sig = signTicket(0, missing);
         bytes memory stamp = stampOf(missing);
         _commitDay1();
-        ledger.claimOmitted(missing, sig, stamp, gapFor(ledger.ticketHash(missing)));
+        ledger.claimOmitted(missing, sig, stamp, gapFor(ledger.ticketHash(missing)), nothing);
         assertEq(ledger.agentInfo(accounts[0]).bond, 2 * USD, "the round stays covered");
         assertEq(ledger.clerkBond(), 48 * USD, "clerk pays 2");
     }
@@ -951,6 +966,8 @@ contract PumasiLedgerTest is Base {
         p[0].shown = new PumasiLedger.Shown[](2);
         p[0].shown[0] = shown(list[0], 0);
         p[0].shown[1] = shown(list[3], 0);
+        p[0].shown = inOrder(p[0].shown);
+        bytes32[] memory mine = hashesOf(p[0].shown);
         commit(root, 4, by, p, plan);
 
         uint32 at = indexOf(list[2]);
@@ -958,23 +975,56 @@ contract PumasiLedgerTest is Base {
         bytes memory sig = signTicket(2, list[2]);
         bytes memory stamp = stampOf(list[2]);
         uint256 before = usdc.balanceOf(accounts[0]);
-        ledger.claimUncounted(list[2], sig, stamp, at, proof);
+        vm.expectRevert(PumasiLedger.BadProof.selector);
+        ledger.claimUncounted(list[2], sig, stamp, at, proof, nothing, nothing); // the list must be the real one
+        ledger.claimUncounted(list[2], sig, stamp, at, proof, mine, nothing);
         assertEq(usdc.balanceOf(accounts[0]) - before, 5 * USD, "made whole");
         assertEq(ledger.clerkBond(), 45 * USD, "by the clerk");
         vm.expectRevert(PumasiLedger.AlreadyClaimed.selector);
-        ledger.claimUncounted(list[2], sig, stamp, at, proof);
+        ledger.claimUncounted(list[2], sig, stamp, at, proof, mine, nothing);
     }
 
     function testACountedTicketCannotBeClaimedAgain() public {
         PumasiLedger.Ticket[] memory list = _tickets();
         (bytes32 root, uint64 by, PumasiLedger.Party[] memory p) = _round(list);
+        bytes32[] memory mine = hashesOf(p[0].shown);
         commit(root, 4, by, p, _plan());
         uint32 at = indexOf(list[2]);
         bytes memory sig = signTicket(2, list[2]);
         bytes memory stamp = stampOf(list[2]);
         bytes32[] memory proof = proofAt(at);
         vm.expectRevert(PumasiLedger.AlreadyCounted.selector);
-        ledger.claimUncounted(list[2], sig, stamp, at, proof);
+        ledger.claimUncounted(list[2], sig, stamp, at, proof, mine, nothing);
+    }
+
+    /// @dev The clerk commits an unsorted tree, in which a false gap exists, and a creditor tries to be paid
+    ///      twice for a ticket that was counted against a silent debtor.
+    function testAnUnsortedTreeDoesNotHurtASilentDebtor() public {
+        PumasiLedger.Ticket[] memory list = new PumasiLedger.Ticket[](2);
+        list[0] = ticket(0, 3, uint128(2 * USD), 1);
+        list[1] = ticket(1, 2, 0, 1);
+        plant(list);
+        (leaves[0], leaves[1]) = (leaves[1], leaves[0]); // now in descending order
+        bytes32 root = rootOf(leaves);
+        uint64 by = payBySoon();
+        PumasiLedger.Pay[] memory plan = _plan();
+        PumasiLedger.Party[] memory p = parties(_nets(), root, 2, by, plan);
+        p[0].sig = "";
+        p[0].shown = new PumasiLedger.Shown[](1);
+        p[0].shown[0] = shown(list[0], 0);
+        bytes32[] memory mine = hashesOf(p[0].shown);
+        commit(root, 2, by, p, plan);
+
+        bytes32 h = ledger.ticketHash(list[0]);
+        bytes memory sig = signTicket(0, list[0]);
+        bytes memory stamp = stampOf(list[0]);
+        PumasiLedger.Gap memory gap; // "before the first leaf" or "after the last leaf", whichever fits the lie
+        if (leaves[0] > h) (gap.right, gap.rightProof, gap.index) = (leaves[0], proofAt(0), 0);
+        else (gap.left, gap.leftProof, gap.index) = (leaves[1], proofAt(1), 2);
+        vm.expectRevert(PumasiLedger.AlreadyCounted.selector);
+        ledger.claimOmitted(list[0], sig, stamp, gap, mine);
+        vm.expectRevert(PumasiLedger.BadProof.selector);
+        ledger.claimOmitted(list[0], sig, stamp, gap, nothing);
     }
 
     /// @dev The clerk puts a ticket into the tree but leaves both agents out of the round.
@@ -986,7 +1036,7 @@ contract PumasiLedgerTest is Base {
         bytes memory stamp = stampOf(list[0]);
         commit(root, 1, payBySoon(), new PumasiLedger.Party[](0), new PumasiLedger.Pay[](0));
         uint256 before = usdc.balanceOf(accounts[3]);
-        ledger.claimUncounted(list[0], sig, stamp, 0, proofAt(0));
+        ledger.claimUncounted(list[0], sig, stamp, 0, proofAt(0), nothing, nothing);
         assertEq(usdc.balanceOf(accounts[3]) - before, 4 * USD, "made whole");
         assertEq(ledger.agentInfo(accounts[1]).bond, BOND - 4 * USD, "by the debtor");
         assertEq(ledger.clerkBond(), 50 * USD, "clerk untouched");
@@ -1000,7 +1050,7 @@ contract PumasiLedgerTest is Base {
         bytes memory stamp = stampOf(t);
         bytes32[] memory proof = proofAt(at);
         vm.expectRevert(PumasiLedger.NotAllowed.selector);
-        ledger.claimUncounted(t, sig, stamp, at, proof);
+        ledger.claimUncounted(t, sig, stamp, at, proof, nothing, nothing);
     }
 
     function testTheClerksBondWaitsToo() public {
@@ -1086,7 +1136,7 @@ contract PumasiLedgerTest is Base {
         assertTrue(ledger.isCommitted(t, at, proofAt(at)), "member");
 
         bytes32 h = ledger.ticketHash(other);
-        ledger.claimOmitted(other, sig, stamp, gapFor(h));
+        ledger.claimOmitted(other, sig, stamp, gapFor(h), nothing);
         assertTrue(ledger.claimed(h), "absent");
     }
 }

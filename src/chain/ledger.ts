@@ -143,8 +143,8 @@ export class Ledger {
 
   claimOmitted(from: LocalAccount, signed: SignedTicket & { stamp: Hex }, gap: {
     left: Hex; leftProof: Hex[]; right: Hex; rightProof: Hex[]; index: number;
-  }) {
-    return this.send(from, 'claimOmitted', [signed.ticket, signed.debtorSig, signed.stamp, gap]);
+  }, debtorShown: Hex[] = []) {
+    return this.send(from, 'claimOmitted', [signed.ticket, signed.debtorSig, signed.stamp, gap, debtorShown]);
   }
 
   isCleared = (shown: Pick<Shown, 'ticket' | 'index' | 'proof'>) =>

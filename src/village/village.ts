@@ -1,13 +1,13 @@
 import { EventEmitter } from 'node:events';
 import type { Address, Hex } from 'viem';
 import { CENT, TicketRejected, type Draft, type Round } from '../clerk/clerk.ts';
-import { chainNow, openMarket, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
+import { chainNow, demoKey, openMarket, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
 import { commitArgs, connect, contractError, LEDGER_ABI, type Chain } from '../chain/ledger.ts';
 import { lineOf, type Problem } from '../core/statement.ts';
 import { rootOf, TicketTree } from '../core/merkle.ts';
 import { netAll, settlementPlan } from '../core/netting.ts';
-import { signHash } from '../core/eip712.ts';
-import { lower, sameAddress, type StampedTicket, type Statement } from '../core/types.ts';
+import { hashLine, signHash } from '../core/eip712.ts';
+import { lower, sameAddress, type Statement } from '../core/types.ts';
 import { HspClient, HspError } from '../hsp/client.ts';
 import { Declined, checkPrepared, cartFor, newReference, payThroughHsp, type ApprovalCard, type HspPayment, type Step, type Terms } from '../hsp/pay.ts';
 import { walletOf } from '../hsp/wallet.ts';
@@ -494,19 +494,22 @@ export class Village extends EventEmitter {
     const victim = this.richest(draft);
     const { account } = this.member(victim);
     const lost = market.clerk.list().find(t => sameAddress(t.ticket.creditor, account))!;
+    const partner = lower(lost.ticket.debtor);
     const kept = market.clerk.list().filter(t => t.hash !== lost.hash);
     const tree = new TicketTree(kept.map(t => t.hash));
     const nets = netAll(kept.map(t => t.ticket));
-    const plan = settlementPlan(nets);
-    say('clerk', 'omits', true, { amount: showUsd(lost.ticket.amount), victim });
-    const shown = (agent: Address) => kept.filter(t => sameAddress(t.ticket.debtor, agent) || sameAddress(t.ticket.creditor, agent))
-      .map((t: StampedTicket) => ({ ticket: t.ticket, debtorSig: t.debtorSig, stamp: t.stamp, index: tree.indexOf(t.hash), proof: tree.proof(tree.indexOf(t.hash)) }));
-    const round: Round = {
-      ...draft, tree, nets, plan, root: tree.root, tickets: tree.leaves.length,
-      parties: [...nets].map(([agent, net]) => ({ agent, net, sig: '0x' as Hex, shown: shown(agent) })),
-    };
+    const forged: Draft = { ...draft, tree, nets, plan: settlementPlan(nets), root: tree.root, tickets: tree.leaves.length };
+    say('clerk', 'omits', true, { amount: showUsd(lost.ticket.amount), debtor: this.idOf(partner), victim });
+    const now = await chainNow(market.chain);
+    const refusals: string[] = [];
+    const round = await market.clerk.assemble(forged, async (agent, statement) => {
+      const key = demoKey(`agent ${this.indexOf(this.idOf(agent))}`);
+      if (agent === account) throw new Error('away');
+      if (agent === partner) return signHash(key, hashLine(market.domain, lineOf(statement)));
+      return market.memberOf(agent).agent.signLine(statement, now);
+    }, agent => refusals.push(this.idOf(agent)));
     const receipt = await market.ledger.commit(market.clerkWallet, round);
-    say('ledger', 'acceptsProved', true, { gas: Number(receipt.gasUsed).toLocaleString('en') });
+    say('ledger', 'acceptsProved', true, { signed: String(round.parties.length - refusals.length), gas: Number(receipt.gasUsed).toLocaleString('en') });
     const before = await market.token.balance(account);
     await market.ledger.claimOmitted(market.clerkWallet, lost, tree.gap(lost.hash)!);
     say(victim, 'provesAbsence', true, { amount: showUsd((await market.token.balance(account)) - before) });

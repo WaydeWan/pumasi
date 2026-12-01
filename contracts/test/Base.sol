@@ -154,6 +154,23 @@ abstract contract Base is Assertions {
         return PumasiLedger.Shown(t, at, proofAt(at), signTicket(debtor, t), stampOf(t));
     }
 
+    /// @dev Shown tickets go in tree order.
+    function inOrder(PumasiLedger.Shown[] memory list) internal pure returns (PumasiLedger.Shown[] memory) {
+        for (uint256 i; i < list.length; ++i) {
+            for (uint256 j = i + 1; j < list.length; ++j) {
+                if (list[i].index > list[j].index) (list[i], list[j]) = (list[j], list[i]);
+            }
+        }
+        return list;
+    }
+
+    function hashesOf(PumasiLedger.Shown[] memory list) internal view returns (bytes32[] memory hashes) {
+        hashes = new bytes32[](list.length);
+        for (uint256 i; i < list.length; ++i) {
+            hashes[i] = ledger.ticketHash(list[i].ticket);
+        }
+    }
+
     // ------------------------------------------------------------------ lines and rounds
     function line(uint256 agent, int128 net, bytes32 root, uint32 count, uint64 payBy, PumasiLedger.Pay[] memory plan)
         internal

@@ -5,7 +5,8 @@ export type Llm = { model: string; json: <T>(system: string, user: string) => Pr
 
 const NAMES = ['OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_BASE_URL'] as const;
 
-/** Settings from the environment, from PUMASI_ENV_FILE, or from .env in the project folder. */
+/** Settings from PUMASI_ENV_FILE or .env in the project folder, otherwise from the environment. The file wins, so an
+ * old machine-wide key cannot silently replace the one the project was given. */
 export function readSettings(env: NodeJS.ProcessEnv = process.env): Record<(typeof NAMES)[number], string | undefined> {
   const file = env.PUMASI_ENV_FILE?.trim() || fileURLToPath(new URL('../../.env', import.meta.url));
   const fromFile: Record<string, string> = {};
@@ -15,7 +16,7 @@ export function readSettings(env: NodeJS.ProcessEnv = process.env): Record<(type
       if (match) fromFile[match[1]] = match[2].replace(/^(["'])(.*)\1$/, '$2');
     }
   }
-  return Object.fromEntries(NAMES.map(name => [name, env[name]?.trim() || fromFile[name] || undefined])) as
+  return Object.fromEntries(NAMES.map(name => [name, fromFile[name] || env[name]?.trim() || undefined])) as
     Record<(typeof NAMES)[number], string | undefined>;
 }
 

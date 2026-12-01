@@ -5,7 +5,7 @@ import { findTool, startAnvil, type Anvil } from '../src/chain/anvil.ts';
 import { connect, contractError, type Chain } from '../src/chain/ledger.ts';
 import { USD, chainNow, closeDay, openMarket, showUsd, trade, usd, type Market } from '../src/chain/setup.ts';
 import { Refusal } from '../src/agent/agent.ts';
-import { TicketRejected } from '../src/clerk/clerk.ts';
+import { TicketRejected, showTickets } from '../src/clerk/clerk.ts';
 import { hashPlan, hashTicket, signHash } from '../src/core/eip712.ts';
 import { TicketTree, rootOf } from '../src/core/merkle.ts';
 import { netAll, settlementPlan } from '../src/core/netting.ts';
@@ -305,19 +305,17 @@ describe('a market on a local chain', { skip }, () => {
     const plan = settlementPlan(nets);
     const now = await chainNow(chain);
     const draft = { ...market.clerk.draft(now + 86_400n), tree, nets, plan, root: tree.root, tickets: tree.leaves.length };
-    const parties = [...nets].map(([agent, net]) => ({
-      agent, net, sig: '0x' as Hex,
-      shown: kept.filter(x => [x.ticket.debtor, x.ticket.creditor].includes(agent)).map(x => ({
-        ticket: x.ticket, debtorSig: x.debtorSig, stamp: x.stamp, index: tree.indexOf(x.hash), proof: tree.proof(tree.indexOf(x.hash)),
-      })),
-    }));
+    const parties = [...nets].map(([agent, net]) => ({ agent, net, sig: '0x' as Hex, shown: showTickets(kept, tree, agent) }));
     await market.ledger.commit(market.clerkWallet, { ...draft, parties });
+    const debtor = parties.find(p => p.agent === missing.ticket.debtor)!;
+    const counted = debtor.shown.map(x => hashTicket(market.domain, x.ticket));
 
     const before = await market.token.balance(missing.ticket.creditor);
     const gap = tree.gap(missing.hash)!;
-    await market.ledger.claimOmitted(market.members[3].wallet, missing, gap);
+    await assert.rejects(market.ledger.claimOmitted(market.members[3].wallet, missing, gap), e => contractError(e) === 'BadProof');
+    await market.ledger.claimOmitted(market.members[3].wallet, missing, gap, counted);
     assert.equal((await market.token.balance(missing.ticket.creditor)) - before, missing.ticket.amount);
-    await assert.rejects(market.ledger.claimOmitted(market.members[3].wallet, missing, gap), e => contractError(e) === 'AlreadyClaimed');
+    await assert.rejects(market.ledger.claimOmitted(market.members[3].wallet, missing, gap, counted), e => contractError(e) === 'AlreadyClaimed');
     assert.equal(tree.gap(kept[0].hash), undefined);
   });
 });

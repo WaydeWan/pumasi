@@ -41,13 +41,14 @@ contract PumasiLedger {
         bytes32 job; // hash of the job: terms, result and acceptance
     }
 
-    /// @dev A ticket of a silent participant, shown in full.
+    /// @dev A ticket of a silent participant, shown in full and in tree order. The signatures are needed
+    ///      only where the silent participant is the debtor.
     struct Shown {
         Ticket ticket;
         uint32 index; // position in the sorted tree
         bytes32[] proof;
-        bytes debtorSig; // needed only where the silent participant is the debtor
-        bytes stamp; // same
+        bytes debtorSig;
+        bytes stamp;
     }
 
     /// @dev A participant either signs its line (`sig`) or stays silent (`shown`).
@@ -157,8 +158,8 @@ contract PumasiLedger {
     mapping(uint64 => Round) public rounds;
     mapping(uint64 => Transfer[]) private _transfers;
     mapping(uint64 => mapping(address => Bill)) public bills;
-    /// @notice Ticket counted for a silent participant: keccak256(ticket hash, participant).
-    mapping(bytes32 => bool) public counted;
+    /// @notice What was counted for a silent participant: keccak256 of its ticket hashes in tree order.
+    mapping(uint64 => mapping(address => bytes32)) public shownHash;
     /// @notice Ticket paid through claimOmitted or claimUncounted.
     mapping(bytes32 => bool) public claimed;
     /// @notice Who signed its line of a round. Everybody else keeps its claims against the clerk.
@@ -401,14 +402,14 @@ contract PumasiLedger {
         private
         returns (int128 net)
     {
+        bytes32[] memory hashes = new bytes32[](shown.length);
         for (uint256 i; i < shown.length; ++i) {
             Shown calldata s = shown[i];
             if (s.ticket.day != day) revert WrongDay();
+            if (i != 0 && s.index <= shown[i - 1].index) revert NotSorted(); // no ticket twice
             bytes32 h = ticketHash(s.ticket);
             if (!_inTree(root, tickets, h, s.index, s.proof)) revert BadProof();
-            bytes32 key = keccak256(abi.encode(h, agent));
-            if (counted[key]) revert AlreadyCounted();
-            counted[key] = true;
+            hashes[i] = h;
             if (s.ticket.debtor == agent) {
                 _checkTicket(s.ticket, h, s.debtorSig, s.stamp);
                 net -= _signed(s.ticket.amount);
@@ -418,6 +419,7 @@ contract PumasiLedger {
                 revert BadNet(agent);
             }
         }
+        shownHash[day][agent] = keccak256(abi.encodePacked(hashes));
     }
 
     /// @dev Opens the transfers and locks the debtors' bonds. Every participant's payments must equal its net,
@@ -537,15 +539,20 @@ contract PumasiLedger {
     // ------------------------------------------------------------------ claims against a careless clerk
     /// @notice A stamped ticket that the clerk left out of its round. The creditor is paid from the debtor's
     ///         free bond and, if that is not enough, from the clerk's bond: the stamp is the clerk's guarantee.
-    function claimOmitted(Ticket calldata t, bytes calldata debtorSig, bytes calldata stamp, Gap calldata gap)
-        external
-        nonReentrant
-    {
+    /// @param debtorShown If the debtor did not sign its line: the ticket hashes that were counted for it.
+    function claimOmitted(
+        Ticket calldata t,
+        bytes calldata debtorSig,
+        bytes calldata stamp,
+        Gap calldata gap,
+        bytes32[] calldata debtorShown
+    ) external nonReentrant {
         Round storage r = rounds[t.day];
         if (r.committedAt == 0) revert WrongDay();
         bytes32 h = ticketHash(t);
         if (claimed[h]) revert AlreadyClaimed();
-        if (counted[keccak256(abi.encode(h, t.debtor))]) revert AlreadyCounted();
+        // A signer checked that the tree is sorted. For a silent debtor the counted tickets are compared instead.
+        if (!signedLine[t.day][t.debtor] && _wasShown(t.day, t.debtor, h, debtorShown)) revert AlreadyCounted();
         _checkTicket(t, h, debtorSig, stamp);
         _checkGap(r.root, r.tickets, h, gap);
         claimed[h] = true;
@@ -560,18 +567,20 @@ contract PumasiLedger {
         bytes calldata debtorSig,
         bytes calldata stamp,
         uint32 index,
-        bytes32[] calldata proof
+        bytes32[] calldata proof,
+        bytes32[] calldata creditorShown,
+        bytes32[] calldata debtorShown
     ) external nonReentrant {
         Round storage r = rounds[t.day];
         bytes32 h = ticketHash(t);
         if (r.committedAt == 0) revert WrongDay();
         if (signedLine[t.day][t.creditor]) revert NotAllowed();
         if (claimed[h]) revert AlreadyClaimed();
-        if (counted[keccak256(abi.encode(h, t.creditor))]) revert AlreadyCounted();
+        if (_wasShown(t.day, t.creditor, h, creditorShown)) revert AlreadyCounted();
         _checkTicket(t, h, debtorSig, stamp);
         if (!_inTree(r.root, r.tickets, h, index, proof)) revert BadProof();
         claimed[h] = true;
-        bool debtorPaid = signedLine[t.day][t.debtor] || counted[keccak256(abi.encode(h, t.debtor))];
+        bool debtorPaid = signedLine[t.day][t.debtor] || _wasShown(t.day, t.debtor, h, debtorShown);
         _makeGood(t, h, debtorPaid ? 0 : _takeFreeBond(t.debtor, t.amount));
     }
 
@@ -641,6 +650,16 @@ contract PumasiLedger {
         bool ok = signer == a.signer || (signer == a.oldSigner && block.timestamp < a.oldSignerUntil);
         if (!ok || signer == address(0)) revert BadSignature(t.debtor);
         if (_recover(_digest(keccak256(abi.encode(STAMP_TYPEHASH, h))), stamp) != clerk) revert BadStamp();
+    }
+
+    /// @dev `list` must be exactly what the round counted for this agent; nothing was, if it was left out.
+    function _wasShown(uint64 day, address agent, bytes32 h, bytes32[] calldata list) private view returns (bool) {
+        bytes32 stored = shownHash[day][agent];
+        if (stored == bytes32(0) ? list.length != 0 : keccak256(abi.encodePacked(list)) != stored) revert BadProof();
+        for (uint256 i; i < list.length; ++i) {
+            if (list[i] == h) return true;
+        }
+        return false;
     }
 
     function _makeGood(Ticket calldata t, bytes32 h, uint128 fromDebtor) private {

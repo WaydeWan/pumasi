@@ -171,7 +171,7 @@ contract Handler is Base {
         uint256 rest = amount - fromDebtor;
         uint256 fromClerk = rest < ledger.clerkBond() ? rest : ledger.clerkBond();
         PumasiLedger.Gap memory gap;
-        ledger.claimOmitted(t, sig, stamp, gap);
+        ledger.claimOmitted(t, sig, stamp, gap, new bytes32[](0));
         expected[from] -= int256(fromDebtor);
         expected[to] += int256(fromDebtor + fromClerk);
         expectedClerk -= int256(fromClerk);
@@ -232,6 +232,7 @@ contract Handler is Base {
                 p.shown[n++] = shown(list[i], debtor[i]);
             }
         }
+        p.shown = inOrder(p.shown);
     }
 
     function _billDone(uint64 day, uint256 from) private {
