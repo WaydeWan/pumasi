@@ -26,7 +26,8 @@ There is no owner, no pause, no upgrade and no arbitrary call in the contract.
    `testTheLedgerHoldsTheBondsAndWhatIsOwed`
 6. **Nobody can block the round by going silent**, or by never delivering tickets. `testEverybodySilentStillClears`,
    `tickets that were stamped and never delivered do not keep anybody from signing`
-7. **An honest clerk's bond cannot be taken.** The debtors' bonds cover everything it stamps, and every stamped ticket is in its round.
+7. **An honest clerk's bond cannot be taken**, as long as it keeps its books. The debtors' bonds cover everything it stamps, and every stamped
+   ticket is in its round.
    `nothing is stamped after the day is closed, so nothing can be left out of it`
 8. **A payer whose money the ledger can fetch from the box is not defaulted**, and a payee cannot be paid twice.
    `testAPayeeCannotDenyAPaymentInTheBox`, `testAReceiptCannotUndoADefault`
