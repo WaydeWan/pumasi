@@ -15,7 +15,10 @@
     "test:contracts": "node scripts/forge.mjs test",
     "build": "node scripts/forge.mjs build",
     "research": "node research/study.ts",
-    "hsp:check": "node src/hsp/check.ts"
+    "hsp:check": "node src/hsp/check.ts",
+    "record": "node scripts/record.ts",
+    "site": "node scripts/site.mjs",
+    "test:site": "node --test \"replay/*.test.ts\""
   },
   "dependencies": {
     "viem": "2.58.7"
