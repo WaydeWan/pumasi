@@ -159,6 +159,12 @@ describe('a whole village day', { skip }, () => {
     assert.deepEqual(silent.keys, ['silent', 'shows', 'recomputes']);
     assert.equal(silent.steps.at(-1)!.values.answer, 'accepted');
     assert.deepEqual((await play('recipient')).keys, ['swaps', 'refusesToSign']);
+    // While a scene is on a chain that will be rolled back, nothing else happens.
+    const scene = village.cheat('drop');
+    await assert.rejects(village.closeDay(), /scene/);
+    await assert.rejects(village.cheat('silent'), /scene/);
+    await scene;
+    assert.equal(village.phase, 'open');
     assert.ok((await village.market.chain.reader.getBlockNumber({ cacheTime: 0 })) >= before);
     assert.equal(await ledger.currentDay(), 1n); // nothing was committed for real
     assert.equal(clerk.day, 1n);

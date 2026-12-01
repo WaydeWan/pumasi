@@ -85,6 +85,8 @@ export class Village extends EventEmitter {
   private readonly waiting = new Map<string, (yes: boolean) => void>();
   private txQueue: Promise<unknown> = Promise.resolve();
   private stopped = false;
+  /** A scene of "Try to cheat" is being played, some of them on a chain that is rolled back afterwards. */
+  private playing = false;
 
   constructor(options: { market: Market; hsp: HspClient; llm?: Llm; paceMs?: number; lineDelayMs?: number; hspPollMs?: number }) {
     super();
@@ -122,6 +124,7 @@ export class Village extends EventEmitter {
   // ---------------------------------------------------------------- the day
   async openDay({ jobs = 300, seed = 1009, live = true }: { jobs?: number; seed?: number; live?: boolean } = {}): Promise<void> {
     if (this.phase !== 'idle' && this.phase !== 'cleared') throw new Error('the market is already open');
+    this.notPlaying();
     Object.assign(this, { jobs: [], lines: [], draft: undefined, round: undefined, roundData: undefined, bills: [] });
     this.setPhase('open');
     const random = seeded(seed + this.day);
@@ -185,6 +188,7 @@ export class Village extends EventEmitter {
   async closeDay(): Promise<RoundView> {
     if (this.phase !== 'open') throw new Error('the market is not open');
     if (this.running) throw new Error('the last jobs are still being finished');
+    this.notPlaying();
     this.setPhase('closing');
     const { clerk, ledger } = this.market;
     const day = clerk.day;
@@ -286,6 +290,7 @@ export class Village extends EventEmitter {
   async payBill(id: string): Promise<void> {
     const bill = this.bill(id);
     if (bill.status !== 'open' && bill.status !== 'failed') throw new Error('this bill is already being paid');
+    this.notPlaying();
     const { market } = this;
     const day = BigInt(this.round!.day);
     const debtor = this.member(id);
@@ -363,12 +368,22 @@ export class Village extends EventEmitter {
 
   private name = (id: string) => VILLAGERS[this.indexOf(id)].en;
 
+  private notPlaying() {
+    if (this.playing) throw new Error('wait until the scene is over');
+  }
+
   // ---------------------------------------------------------------- try to cheat
   async cheat(kind: CheatKind): Promise<CheatResult> {
     if (this.bills.some(b => !['open', 'paid', 'failed'].includes(b.status))) throw new Error('wait until the payment in progress is finished');
+    this.notPlaying();
     const steps: CheatResult['steps'] = [];
     const say: Say = (who, key, ok, values = {}) => steps.push({ who, key, values, ok });
-    await this.playCheat(kind, say);
+    this.playing = true;
+    try {
+      await this.playCheat(kind, say);
+    } finally {
+      this.playing = false;
+    }
     const result = { kind, steps, verdict: `verdict_${kind}` };
     this.tell('cheat', result);
     return result;
