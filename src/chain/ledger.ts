@@ -118,16 +118,20 @@ export class Ledger {
     return { root, tickets, transfers, open, payBy, committedAt, byClerk, cleared: committedAt > 0n && open === 0 };
   }
 
-  /** The tickets a round counts, read from the transaction that committed it. Undefined if it was sent some other way. */
+  /** The tickets a round counts, read from the transaction that committed it. Undefined if it was sent some other way, or
+   * cannot be found; the clerk then takes the safe side and counts none. */
   counted = async (day: bigint): Promise<Hex[] | undefined> => {
-    const [log] = await this.chain.reader.getContractEvents({
-      address: this.address, abi: LEDGER_ABI, eventName: 'RoundCommitted', args: { day }, fromBlock: 0n,
-    });
-    if (!log?.transactionHash) return undefined;
-    const tx = await this.chain.reader.getTransaction({ hash: log.transactionHash });
-    if (!tx.to || !sameAddress(tx.to, this.address)) return undefined;
-    const { functionName, args } = decodeFunctionData({ abi: LEDGER_ABI, data: tx.input });
-    return functionName === 'commitRound' ? (args as unknown[])[2] as Hex[] : undefined;
+    try {
+      const [log] = await this.chain.reader.getContractEvents({
+        address: this.address, abi: LEDGER_ABI, eventName: 'RoundCommitted', args: { day }, fromBlock: 0n,
+      });
+      const tx = await this.chain.reader.getTransaction({ hash: log.transactionHash! });
+      if (!tx.to || !sameAddress(tx.to, this.address)) return undefined;
+      const { functionName, args } = decodeFunctionData({ abi: LEDGER_ABI, data: tx.input });
+      return functionName === 'commitRound' ? (args as unknown[])[2] as Hex[] : undefined;
+    } catch {
+      return undefined;
+    }
   };
 
   claimed = (hash: Hex) => this.read<bigint>('claimed', [hash]);
