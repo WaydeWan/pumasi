@@ -278,9 +278,17 @@ function alertLine(error) {
 }
 
 // ------------------------------------------------------------------ try to cheat
+/** Why a scene cannot be played right now, or nothing. */
+const whyNot = (kind) => {
+  if (S.bills.some((b) => !['open', 'paid', 'failed'].includes(b.status))) return 'need_wait';
+  if (kind === 'default') return S.phase === 'committed' && S.bills.some((b) => b.status !== 'paid') ? '' : 'need_bill';
+  if (S.phase !== 'open' || !S.jobs.some((j) => !j.rejected)) return 'need_open';
+  return kind === 'overissue' && S.busy ? 'need_rest' : '';
+};
+
 let cheatsDrawn = '';
 function renderCheats(fresh = null) {
-  const key = JSON.stringify([document.documentElement.lang, trying, [...cheatResults]]);
+  const key = JSON.stringify([document.documentElement.lang, trying, CHEATS.map(whyNot), [...cheatResults]]);
   if (key === cheatsDrawn) return; // a scene that is still coming in is left alone
   cheatsDrawn = key;
   const box = $('#cheats');
@@ -290,7 +298,8 @@ function renderCheats(fresh = null) {
     const result = cheatResults.get(kind);
     // Only the scene that was just played comes in line by line.
     li.className = kind === fresh ? 'fresh' : '';
-    li.innerHTML = `<button type="button" data-cheat="${kind}" ${trying ? 'disabled' : ''}>${t(`c_${kind}`)}</button>
+    const why = whyNot(kind);
+    li.innerHTML = `<button type="button" data-cheat="${kind}" class="${why ? 'off' : ''}" ${trying || why ? 'disabled' : ''}>${t(`c_${kind}`)}${why ? `<small>${t(why)}</small>` : ''}</button>
       ${trying === kind ? `<p class="trying">${t('trying')}</p>` : ''}
       ${result?.error ? `<p class="err">${esc(t(result.error))}</p>` : ''}
       ${result?.steps ? `<ul>${result.steps.map((s, i) => `<li class="${s.ok ? '' : 'no'}" style="--n:${i}"><b>${esc(agent(s.who)?.en ?? t(s.who))}</b> ${esc(sentence(s))}</li>`).join('')}</ul><p class="verdict" style="--n:${result.steps.length}">${t(result.verdict)}</p>` : ''}`;
@@ -397,6 +406,7 @@ const on = {
     map.job(job);
     map.setNets(job.nets);
     renderFacts();
+    renderCheats();
     const feed = $('#pane .feed');
     if (!feed) return;
     if (job.live) return showReal(job);
@@ -407,6 +417,7 @@ const on = {
     await refresh();
     renderAction();
     renderStatus();
+    renderCheats();
   },
   line(line) {
     S.lines.push(line);
@@ -430,6 +441,7 @@ const on = {
     if (at >= 0) S.bills[at] = bill;
     if (bill.status === 'paid') map.settle(bill.debtor);
     renderFacts();
+    renderCheats();
     if (clearing || (S.phase !== 'committed' && S.phase !== 'cleared')) return;
     if (S.phase === 'cleared') return renderBills();
     const row = $(`.bill[data-debtor="${bill.debtor}"]`);
@@ -449,13 +461,16 @@ document.addEventListener('click', async (event) => {
   else if (el.dataset.pay) {
     openBill = el.dataset.pay;
     el.disabled = true;
-    await call(`/api/bills/${el.dataset.pay}/pay`).catch(alertLine);
+    await call(`/api/bills/${el.dataset.pay}/pay`).catch((error) => { alertLine(error); el.disabled = false; });
   } else if (el.dataset.more) {
     openBill = openBill === el.dataset.more ? null : el.dataset.more;
     renderBills();
   } else if (el.dataset.answer) {
-    $$('.card button').forEach((b) => { b.disabled = true; });
-    await call(`/api/bills/${el.dataset.debtor}/answer`, { step: el.dataset.step, yes: el.dataset.answer === 'yes' }).catch(alertLine);
+    // Only this card: other owners may have theirs open at the same time.
+    const buttons = $$('button', el.closest('.card'));
+    buttons.forEach((b) => { b.disabled = true; });
+    await call(`/api/bills/${el.dataset.debtor}/answer`, { step: el.dataset.step, yes: el.dataset.answer === 'yes' })
+      .catch((error) => { alertLine(error); buttons.forEach((b) => { b.disabled = false; }); });
   }
 });
 $('#book').addEventListener('close', () => { bookOf = null; map.pick(null); });

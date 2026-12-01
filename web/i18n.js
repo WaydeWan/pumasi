@@ -216,6 +216,10 @@ const TEXT = {
   route: ['route', '길찾기', '路线'], caption: ['caption', '사진 설명', '图片说明'], review: ['code review', '코드 리뷰', '代码审查'],
   factcheck: ['fact check', '사실 확인', '事实核查'], schedule: ['schedule', '일정', '日程'], clean: ['clean data', '데이터 정리', '整理数据'],
   draw: ['drawing brief', '그림 시안', '插画草案'],
+  need_open: ['needs an open market', '장이 열려 있어야 함', '需要先开市'],
+  need_rest: ['when the jobs are done', '일이 끝난 뒤', '等活干完'],
+  need_wait: ['when the payment is done', '결제가 끝난 뒤', '等付款结束'],
+  need_bill: ['needs an unpaid bill', '안 낸 계산서가 있어야 함', '需要一张未付账单'],
   // what the server answers when a button comes too early
   'open the market first': ['Open the market first.', '먼저 장을 여세요.', '请先开市。'],
   'let the agents trade first': ['Let the agents trade first.', '먼저 에이전트들이 일하게 하세요.', '请先让智能体们干活。'],

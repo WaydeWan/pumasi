@@ -203,6 +203,9 @@ button:disabled { cursor: default; opacity: .6; }
 .tricks button { width: 100%; padding: 12px 15px; border: 0; background: none; text-align: left; font: 700 17px/1.2 var(--serif); display: flex; justify-content: space-between; gap: 10px; }
 .tricks button::after { content: "↺"; color: var(--seal); font-family: var(--sans); }
 .tricks button:hover { color: var(--seal); }
+.tricks button.off { color: var(--ink-3); cursor: default; }
+.tricks button.off::after { content: none; }
+.tricks button small { font: 500 13.5px/1.4 var(--sans); }
 .tricks ul { padding: 0 15px; }
 .tricks ul li { padding: 5px 0 5px 24px; position: relative; font-size: 14px; border-top: 1px dashed var(--line); }
 .tricks .fresh ul li, .tricks .fresh .verdict { animation: drop .35s ease-out calc(var(--n) * .35s) backwards; }
