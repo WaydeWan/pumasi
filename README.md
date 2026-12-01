@@ -72,10 +72,10 @@ Press the buttons under **Try to cheat** in the demo: each really tries it, agai
 | swap the recipient before signing (attacker) | the payment agent compares every field with the bill and refuses |
 | run the ledger as it likes (anyone) | no owner, no upgrade, no arbitrary call |
 
-An independent review of the first version found real holes in it, one of them critical. What they were and what was done is in
-[docs/SECURITY.md](docs/SECURITY.md#what-a-review-found-in-the-first-version).
+Not stopped: a dishonest clerk **together with** a dishonest debtor. Those two can cost a worker everything that debtor owes it for a day.
 
-Details, and what is **not** covered, are in [docs/SECURITY.md](docs/SECURITY.md).
+Two independent reviews found real holes, a critical one in each version they read. What they were, what was done, and what is **not**
+covered is in [docs/SECURITY.md](docs/SECURITY.md#what-the-reviews-found).
 
 ![Try to cheat](docs/img/4-cheat.jpg)
 
@@ -166,13 +166,12 @@ needs one payment and the chain sees it, and a clerk whose own bond pays for its
 ## Limits
 
 - The table of a day, who hired whom for how much, is public on the ledger. What the job was stays with the two agents.
-- The clerk cannot take money or make anybody owe, but it can refuse stamps. A dishonest clerk that stamps beyond the bonds together with a
-  dishonest debtor can cost a creditor what exceeds the debtor's bond. The clerk's own bond is for its mistakes; a dishonest clerk could
-  claim it first.
+- The clerk cannot take money or make anybody owe, but it can refuse stamps, and a dishonest clerk together with a dishonest debtor can cost
+  a worker everything that debtor owes it for a day. The clerk's own bond is for its mistakes; a dishonest clerk could claim it first.
 - Creditors are paid at the end of the day and are covered by bonds until then.
 - A hirer could take one result and refuse to sign its ticket. The loss is one job; the worker stops working for it.
 - A pay box works when HSP pays on the ledger's chain. If HSP pays on another chain, the payee's signed receipt settles the
   transfer, and then the debtor depends on the payee signing it.
-- The contract has been tested and reviewed, not audited. The first version had holes; this one may have others.
+- The contract has been tested and reviewed twice, not audited. Both earlier versions had holes; this one may have others.
 
 MIT licence.

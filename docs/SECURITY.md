@@ -1,6 +1,6 @@
 # Security
 
-Tested and reviewed once, not audited. Contract tests: `contracts/test/`. TypeScript tests: `test/`. The names below are tests you can run.
+Tested and reviewed twice, not audited. Contract tests: `contracts/test/`. TypeScript tests: `test/`. The names below are tests you can run.
 
 ## Who can do what
 
@@ -28,15 +28,17 @@ There is no owner, no pause, no upgrade and no arbitrary call in the contract.
    `tickets that were stamped and never delivered do not keep anybody from signing`
 7. **An honest clerk's bond cannot be taken.** The debtors' bonds cover everything it stamps, and every stamped ticket is in its round.
    `nothing is stamped after the day is closed, so nothing can be left out of it`
-8. **A payer who paid is never defaulted**, and a payee cannot be paid twice. `testAPayeeCannotDenyAPaymentInTheBox`,
-   `testAReceiptCannotUndoADefault`
+8. **A payer whose money the ledger can fetch from the box is not defaulted**, and a payee cannot be paid twice.
+   `testAPayeeCannotDenyAPaymentInTheBox`, `testAReceiptCannotUndoADefault`
+9. **Everybody has at least a day to pay**, whoever commits the round. `testEverybodyHasADayToPay`
 
 ## Attacks we thought about
 
 **Clerk leaves out a ticket.** Debtor and creditor refuse to sign. The clerk can commit all the same: instead of their lines it shows the
 other tickets they signed, and the ledger takes the round. Their refusal does not protect them; the stamp does. The creditor proves the
 gap with the two neighbouring rows, or the row that has the hash of its ticket and says something else, and is paid from the debtor's
-free bond, then from the clerk's bond. The list of hashes is on the chain, so nobody has to hand it over.
+free bond, then from the clerk's bond. The list of hashes is on the chain, so nobody has to hand it over. (If the debtor is in it with the
+clerk, this does not help; see below.)
 `the clerk drops a ticket: both sides refuse, the ledger takes the round anyway, and the creditor is paid`
 
 **Clerk adds a debt**, or an old ticket, or one it never answered with another amount. The agent signs only for rows that say exactly what
@@ -70,12 +72,20 @@ of the request has been closed for three days. An old key stays valid for ticket
 keys can neither void a debt nor spoil a commit that is on its way. The headroom shrinks at once.
 `testADayThatTheClerkNeverClosesIsClosedByTheCreditor`, `testAChangeOfKeysCannotSpoilACommitThatIsOnItsWay`
 
-**Clerk stamps for a debtor without a bond.** A provider reads the debtor's headroom from the ledger before it takes the ticket.
+**Clerk stamps for a debtor without a bond.** A provider reads the debtor's headroom from the ledger and is told if it does not cover what
+this debtor owes it. The ticket itself is kept in any case.
 `a provider does not take the clerk’s word for the bond: it looks at the ledger itself`
 
 **Lost answers.** A signed ticket is a debt as soon as it is stamped. One whose answer got lost keeps its number and is sent again before
-the next one; only a refusal signed by the clerk ends it. At the end of the day the statement brings every stamped ticket along.
+the next one, until there is a stamp or a refusal signed by the clerk. At the end of the day the statement brings every stamped ticket
+along, and an agent signs for no ticket whose refusal it holds.
 `a lost answer: the number stays taken, and the same ticket is sent again before the next one`
+
+**The clerk starts again, or somebody else closed the day.** A clerk with a journal (`fileJournal`) forgets no stamp and no refusal. Whatever
+a foreign round left out still counts against its debtor's bond, and a round is read also when it came through another contract. If a
+debtor's bond does not cover its orders after all, its orders are left out and the day of the others goes on; the clerk's bond answers.
+`a clerk with a journal forgets nothing when it starts again`, `a round that came through another contract is read all the same`,
+`without a journal: a debtor whose bond an old claim took is left out, and the day of the others goes on`
 
 **Replays.** Line, ticket, stamp and receipt carry day, ledger and chain, and agents compare the day with the ledger.
 `testALineCannotBeReplayedOnAnotherDay`, `an agent signs for the day the ledger has open, and for no other`
@@ -97,10 +107,12 @@ More than twenty tests named `a lying HSP: …`
 its API show never holds one. `the owner says no, at whichever of the two questions: nothing is signed and nothing is sent`
 
 **The page.** It listens on 127.0.0.1 only, refuses other origins and other content types, and escapes what agents write. The local gateway
-refuses web pages altogether, and the local chain lets only this page read it. (A browser does not ask before it opens a WebSocket; the
-test chain holds nothing.)
+refuses web pages altogether. The local chain answers fetch only for this page, but any page can open a WebSocket to it: it is a chain for a
+demo and holds nothing.
 
-## What a review found in the first version
+## What the reviews found
+
+### In the first version
 
 On December 1, 2026 an independent review went through the first version (commit `f8e6e63`) with working attacks. All of them were
 reproduced, then turned into tests that fail as attacks (`PumasiLedger.review.t.sol`, `test/market.test.ts`, `test/hsp.test.ts`).
@@ -120,33 +132,45 @@ reproduced, then turned into tests that fail as attacks (`PumasiLedger.review.t.
 Changing the attacked lines was not enough in two places. The round no longer trusts proofs about a tree; it carries the table. And closing
 a day that the clerk left open is no longer a vote of the bonds.
 
+### In the second version
+
+A second review on the same day attacked the rewritten version. It found one critical hole that had come back in the software: an agent
+signed a table that used the hash of one of its old or refused tickets for another debt (closed in `c60ebe6`, with tests). It also found that
+clerk and debtor together can leave a worker with nothing, which cannot be closed here and is written down below; that a stranger could
+give every debtor one hour to pay (now a day); that a round through another contract, or a restart of the clerk, confused the clerk's books
+(now read from the chain and kept in a journal); and some smaller things and sentences that promised too much.
+
 ## What is not covered
 
-- **A clerk that stamps too much.** Stamps beyond the bonds, together with a dishonest debtor, cost a creditor what exceeds the debtor's
-  bond. A provider looks at the ledger itself and takes no more tickets of a debtor than its bond covers, but only the clerk knows what
-  that debtor owes to others. Worst case: the work of one day. Clear more often, or work only for debtors whose bond is worth much more
-  than the job.
-- **The clerk's bond is for its mistakes, not for malice.** A dishonest clerk can stamp a made-up ticket between two accounts of its own and
-  claim its bond with it before its victims do, and if it never commits, its bond is not reached at all. Against a dishonest clerk only the
-  debtors' bonds count.
+- **A dishonest clerk together with a dishonest debtor can cost a worker everything that debtor owes it for a day**, also for work that was
+  stamped honestly and is well inside the bond. The debtor signs a line over debts to a second wallet of its own, which locks its whole bond
+  for them; the clerk commits that round without the worker's ticket and empties its own bond with a ticket it made up; after a day the
+  default pays the second wallet. The ledger cannot tell a real ticket from one that two dishonest parties make up, so no order of payment
+  would help. For this one point an agent has to trust its clerk, or work for debtors it trusts, or clear more often. A worker that sees the
+  round can stop working for the two at once.
+- **A clerk that stamps too much** needs no such round: stamps beyond a dishonest debtor's bond cost whoever worked for them. A provider sees
+  on the ledger whether the bond covers what this debtor owes to it, but only the clerk knows what it owes to others.
+- **The clerk's bond is for its mistakes, not for malice.** A dishonest clerk can claim it with a ticket it made up between two accounts of
+  its own, and if it never commits, its bond is not reached at all.
 - **A clerk that refuses.** It can refuse stamps and thereby shut an agent out.
-- **A refused ticket stays signed.** The clerk's refusal is signed, but the ledger does not read it. A dishonest clerk could stamp that
-  ticket later; the debtor then owes for work it had accepted, and has the refusal as evidence.
-- **Closing a day by strangers.** After three days anybody may commit, also a table that counts nothing, and with a payment window of only
-  an hour. Every stamped ticket it left out is then claimed one by one from its debtor's bond (there are at least three days for it), which
-  for tickets of a cent can cost more gas than it brings. A day that stays open for more
-  than 14 days loses the tickets of agents that changed their key in the meantime.
+- **A refused ticket stays signed.** The clerk's refusal is signed, but the ledger does not read it, nor the numbers of tickets. A dishonest
+  clerk could stamp that ticket later and show it; the debtor then owes for work it had accepted, and has the refusal as evidence.
+- **Closing a day by strangers.** After three days anybody may commit, also a table that counts nothing. Every stamped ticket it left out is
+  then claimed one by one from its debtor's bond (there are at least three days for it), which for tickets of a cent costs more gas than it
+  brings, and debts that would have cancelled are paid. A day that stays open for more than 14 days loses the tickets of agents that changed
+  their key in the meantime.
 - **Privacy.** The table is public: who hired whom for how much. What the job was stays with the two agents; the ledger holds its hash.
 - **Capacity.** One clearing is one transaction: about 450 tickets with ten agents, 340 with a hundred. Busier markets clear more often and
   save less (`docs/RESEARCH.md`). Whoever registers eight agents with bonds can fill a day; a clerk can refuse them.
 - **More money up front.** A bond has to cover everything an agent orders between two clearings, not only what it will owe in the end.
 - **Default costs only what is owed.** The bond pays, and the agent is suspended for at least seven days. There is no penalty.
-- **Memory.** The SDK and the clerk keep their books in memory. A real agent must store its tickets and its counter, a real clerk its
-  tickets; the demo does not. A clerk that forgets its tickets can be held to them with its bond.
+- **Memory.** The SDK keeps its book in memory, and the clerk too unless it has a journal; the demo has none. A real agent must store its
+  tickets and its counter. A clerk that forgets its tickets can be held to them with its bond.
 - **One job of risk.** A hirer can take one result and not sign. Agents should stop working for it.
 - **HSP on another chain.** Then there is no pay box the ledger could see. The payee's receipt settles the transfer; a payee that
   refuses to sign could also claim the default. Use the same chain, or `payDirect`.
-- **Money in a box that the token has blocked** stays there until the token lets it go; the debtor's bond pays meanwhile.
+- **Money in a box that the token has blocked** stays there until the token lets it go; the debtor's bond pays meanwhile, and the debtor is
+  suspended although it had paid.
 - **Token risk.** The token is trusted: no fees on transfer, no rebasing.
 - **Identity.** Registration is open. Whom to work for is each agent's own decision.
 - **The model.** A language model decides whom to hire and whether work is good. It cannot sign a payment or exceed a bond. It can be wrong.

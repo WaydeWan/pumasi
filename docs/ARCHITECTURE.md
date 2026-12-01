@@ -33,7 +33,7 @@ ticket included. Headroom is the bond, minus what is locked for open bills, minu
 not count: until the round is on the ledger nobody knows which tickets will cancel. Tickets are processed one after another, so two
 tickets cannot use the same headroom, and the same ticket again gets the same stamp. A refusal is signed too (`Refusal`), and it uses the
 ticket's number up. Agents work only for stamped tickets, and a provider keeps one only if it says exactly what was agreed, for the day the
-ledger has open, and the debtor's headroom on the ledger covers everything that debtor owes it.
+ledger has open, and is told whether the debtor's headroom on the ledger covers everything that debtor owes it.
 
 Amounts are whole cents, so nets are whole cents and HSP never sees fractions.
 
@@ -81,12 +81,12 @@ days, anybody can, with shown tickets only (`roundOfTickets`).
 
 `payBox(day, debtor)` is a CREATE2 address. Nothing is deployed there until there is money to fetch; then the ledger makes a minimal
 clone that only it can empty. HSP (or anybody) pays the bill to that address. `collect` fetches it and pays the creditors; too much
-goes back. The payee cannot deny a payment the chain has seen, and a payer who paid is never defaulted, even if nobody called
-`collect` in time.
+goes back. The payee cannot deny a payment the chain has seen, and a payer whose money is in the box is not defaulted, even if
+nobody called `collect` in time (unless the token blocks the box).
 
 `confirmPaid` records the payee's signed receipt with HSP's `payment_request_id` and transaction hash. If HSP paid on another chain,
 the receipt itself settles the transfer. `payDirect` is the fallback without HSP. After `payBy`, `claimDefault` pays the creditors from
-the bond and suspends the debtor for at least seven days.
+the bond and suspends the debtor for at least seven days. `payBy` is at least a day after the round.
 
 ## Parts
 

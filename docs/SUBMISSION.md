@@ -61,8 +61,9 @@ checking it. The rest of the day is a seeded simulation and labelled as such.
   into a transaction with nobody signing.
 - **One pay box per debtor.** HSP needs one payment per debtor and day, whoever is owed, and the chain sees it arrive, so no payee can deny it.
 - **Try to cheat.** Seven buttons in the demo try to break it, against the same code and contract.
-- **Reviewed.** An independent review broke the first version (one critical finding, six high). Every attack is now in the tests and none
-  of them works; `docs/SECURITY.md` lists what was found, what was done and what is still not covered.
+- **Reviewed twice.** Two independent reviews broke the versions they read (the first: one critical finding, six high; the second: one
+  critical hole in the agent software, one attack that is written down because it cannot be closed here: a dishonest clerk together with a
+  dishonest debtor). `docs/SECURITY.md` lists what was found, what was done and what is still not covered.
 
 ### How HSP is used
 
