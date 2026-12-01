@@ -61,8 +61,8 @@ checking it. The rest of the day is a seeded simulation and labelled as such.
   into a transaction with nobody signing.
 - **One pay box per debtor.** HSP needs one payment per debtor and day, whoever is owed, and the chain sees it arrive, so no payee can deny it.
 - **Try to cheat.** Seven buttons in the demo try to break it, against the same code and contract.
-- **Reviewed.** An independent review broke the first version (one critical finding, six high). Every attack is now a test that fails, and
-  `docs/SECURITY.md` lists what was found, what was done and what is still not covered.
+- **Reviewed.** An independent review broke the first version (one critical finding, six high). Every attack is now in the tests and none
+  of them works; `docs/SECURITY.md` lists what was found, what was done and what is still not covered.
 
 ### How HSP is used
 
@@ -71,7 +71,7 @@ mandate (one line per creditor), `get_order`, `estimate_fee`, `prepare_payment`,
 `payment-finalized`. The owner is asked twice, as in the guide. Two things differ, and `docs/HSP.md` says why: the three order fields are
 confirmed together with one press, and both approvals come before the wallet signs, so that a "no" leaves no signature behind. Before the
 owner is asked, the order HSP holds and every field to be signed are compared with the bill on the ledger; sixteen tests play an HSP that
-lies. The payees' agents sign receipts that carry HSP's `payment_request_id` and transaction hash.
+changes its answers. The payees' agents sign receipts that carry HSP's `payment_request_id` and transaction hash.
 
 ![The owner's approval card](https://raw.githubusercontent.com/WaydeWan/pumasi/main/docs/img/3-pay.jpg)
 
