@@ -15,7 +15,7 @@ const TEXT = {
   jobs: ['jobs', '품', '件活'],
   gross: ['worth of work', '품삯 합계', '活儿总值'],
   paidToday: ['paid so far', '지금까지 낸 돈', '目前已付'],
-  asked: ['approvals asked', '요청한 승인', '请求过的确认'],
+  asked: ['approvals given', '받은 승인', '主人的确认'],
 
   step1: ['Work', '품앗이', '帮工'],
   step2: ['Clear', '셈하기', '清账'],

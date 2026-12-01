@@ -370,7 +370,7 @@ export class MarketMap {
       g.fillStyle = wash;
       g.beginPath();
       g.moveTo(0, base + h * 0.1);
-      for (let x = 0; x <= w; x += 6) {
+      for (let x = 0; x < w + 6; x += 6) {
         const u = x / w;
         const y = base - rise * (0.42 + 0.3 * Math.sin(u * 5.1 + seed) + 0.2 * Math.sin(u * 11.7 + seed * 2.3) + 0.06 * Math.sin(u * 31 + seed * 5));
         g.lineTo(x, y);
