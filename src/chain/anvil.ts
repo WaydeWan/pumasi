@@ -18,8 +18,8 @@ const answers = (port: number) => new Promise<boolean>(done => {
 
 export type Anvil = { url: string; stop: () => Promise<void> };
 
-/** A private chain on this machine. Nothing here has any value. Web pages may not read it, except `page`, the origin of
- * the demo's own page. (A browser does not ask before it opens a WebSocket, so this keeps out pages, not programs.) */
+/** A private chain on this machine. Nothing here has any value. A web page cannot read its answers with fetch, except `page`,
+ * the origin of the demo's own page. It can still send, and a WebSocket is open to every page: this is a chain for a demo. */
 export async function startAnvil({ port, accounts = 40, blockTime, chainId = 31337, page }: {
   port: number;
   accounts?: number;

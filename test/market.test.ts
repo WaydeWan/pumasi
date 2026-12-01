@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { encodeFunctionData, numberToHex, size, type Hex } from 'viem';
 import { findTool, startAnvil, type Anvil } from '../src/chain/anvil.ts';
 import { LEDGER_ABI, commitArgs, connect, contractError, testAccount, type Chain } from '../src/chain/ledger.ts';
-import { USD, chainNow, closeDay, commit, demoKey, openMarket, showUsd, trade, usd, type Market } from '../src/chain/setup.ts';
+import { PAY_WINDOW, USD, chainNow, closeDay, commit, demoKey, openMarket, showUsd, trade, usd, type Market } from '../src/chain/setup.ts';
 import { PumasiAgent, Refusal, TicketRejected, type Deal } from '../src/agent/agent.ts';
 import {
-  CENT, Clerk, MAX_BYTES, MAX_PER_DEBTOR, draftOf, roundOfTickets, shownFor, worstBytes, type Draft, type Party, type Round,
+  CENT, Clerk, MAX_BYTES, MAX_PER_DEBTOR, draftOf, fileJournal, roundOfTickets, shownFor, worstBytes, type ClerkView, type Draft, type Journal,
+  type Party, type Round,
 } from '../src/clerk/clerk.ts';
 import { jobHash } from '../src/core/canonical.ts';
 import { hashLine, hashPlan, hashRefusal, hashStamp, hashTicket, recover, signHash } from '../src/core/eip712.ts';
@@ -46,8 +49,8 @@ describe('a market on a local chain', { skip }, () => {
   const newAgent = (old: Market, i: number) => new PumasiAgent({
     account: old.members[i].account, signerKey: demoKey(`agent ${i}`), domain: old.domain, clerk: old.clerkWallet.address, ledger: old.ledger,
   });
-  const newClerk = async (old: Market) => new Clerk({
-    domain: old.domain, key: demoKey('clerk'), day: await old.ledger.currentDay(), ledger: old.ledger,
+  const newClerk = async (old: Market, { ledger = old.ledger as ClerkView, journal }: { ledger?: ClerkView; journal?: Journal } = {}) => new Clerk({
+    domain: old.domain, key: demoKey('clerk'), day: await old.ledger.currentDay(), ledger, journal,
   });
 
   const circle = async () => {
@@ -57,7 +60,7 @@ describe('a market on a local chain', { skip }, () => {
     await trade(market, 0, 3, usd('2'));
     await trade(market, 4, 3, usd('0.50'));
   };
-  const payBy = async () => (await chainNow(chain)) + 86_400n;
+  const payBy = async () => (await chainNow(chain)) + PAY_WINDOW;
   const statement = async (i: number): Promise<Statement> =>
     market.clerk.statementFor(market.clerk.draft(await payBy()), market.members[i].account);
   const order = (to: number, amount: bigint, job: unknown = 1, day = 1n) =>
@@ -241,13 +244,16 @@ describe('a market on a local chain', { skip }, () => {
       const signed = await anyTicket({ job: jobHash(1), ...change });
       return { ...signed, stamp: await signHash(demoKey('clerk'), hashStamp(market.domain, signed.hash)) }; // a clerk that stamps anything
     };
-    await assert.rejects(b.agent.keep(await stamp({ amount: usd('20.01') }), deal(0, 1, usd('20.01'))), /its bond covers 20000000/);
-    await b.agent.keep(await stamp({ amount: usd('12'), seq: 1n }), deal(0, 1, usd('12')));
-    await b.agent.keep(await stamp({ amount: usd('12'), seq: 1n }), deal(0, 1, usd('12'))); // the same one again
-    await assert.rejects(b.agent.keep(await stamp({ amount: usd('8.01'), seq: 2n }), deal(0, 1, usd('8.01'))), /would owe me 20010000/);
-    await b.agent.keep(await stamp({ amount: usd('8'), seq: 2n }), deal(0, 1, usd('8')));
+    const keep = async (seq: bigint, amount: bigint) => b.agent.keep(await stamp({ amount, seq }), deal(0, 1, amount));
+    assert.deepEqual(await keep(1n, usd('12')), { covered: true, owed: usd('12'), bond: usd('20') });
+    assert.equal((await keep(1n, usd('12'))).owed, usd('12')); // the same one again
+    assert.deepEqual(await keep(2n, usd('8')), { covered: true, owed: usd('20'), bond: usd('20') });
+    assert.deepEqual(await keep(3n, usd('0.01')), { covered: false, owed: usd('20.01'), bond: usd('20') });
+    assert.equal(b.agent.net(1n), usd('20.01')); // a valid ticket is kept in any case
+    // The hirer asks to leave after the stamp: what was delivered is not thrown away.
     await market.ledger.send(a.wallet, 'requestLeave', [usd('5')]);
-    await assert.rejects(b.agent.keep(await stamp({ amount: usd('0.01'), seq: 3n }), deal(0, 1, usd('0.01'))), /its bond covers 15000000/);
+    assert.deepEqual(await keep(4n, usd('0.01')), { covered: false, owed: usd('20.02'), bond: usd('15') });
+    assert.equal(b.agent.tickets(1n).length, 4);
   });
 
   test('a ticket for a day that is not open is worth nothing, and an agent neither orders nor keeps one', async () => {
@@ -266,7 +272,7 @@ describe('a market on a local chain', { skip }, () => {
     const given = {
       PumasiAgent, account: me.account, signerKey: demoKey('agent 0'), domain: market.domain, clerkAddress: market.clerkWallet.address,
       ledger: market.ledger, creditor: other.account, job: { terms: 'two lines', result: 'done' },
-      clerk: market.clerk, provider: other.agent, payBy: now + 86_400n, now,
+      clerk: market.clerk, provider: other.agent, payBy: now + PAY_WINDOW, now,
     };
     const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<Hex>;
     const line = await new AsyncFunction(...Object.keys(given), `${code}\nreturn line;`)(...Object.values(given));
@@ -324,6 +330,42 @@ describe('a market on a local chain', { skip }, () => {
     assert.equal(next.ticket.seq, 2n);
   });
 
+  test('a clerk that stamps a ticket after refusing it in writing gets no signature for it', async () => {
+    const [a] = market.members;
+    const sent: SignedTicket[] = [];
+    await assert.rejects(a.agent.hire(order(1, usd('21'), 'too much'), s => { sent.push(s); return market.clerk.stamp(s); }), code('no-headroom'));
+    const late = { ...sent[0], stamp: await signHash(demoKey('clerk'), hashStamp(market.domain, sent[0].hash)) };
+    const draft = draftOf([late], 1n, await payBy());
+    const s: Statement = { ...market.clerk.statementFor(draft, a.account), tickets: [late] };
+    assert.deepEqual((await a.agent.review(s, await chainNow(chain))).map(p => p.code), ['refused-ticket']);
+    assert.equal(a.agent.tickets(1n).length, 0);
+  });
+
+  test('a handed ticket that is not one is ignored', async () => {
+    const t = await trade(market, 0, 1, usd('1'));
+    const s = await statement(0);
+    const odd = [{ ...t, ticket: { ...t.ticket, amount: -1n } }, { ...t, debtorSig: '0x' as Hex }, { ...t, ticket: undefined } as unknown as StampedTicket];
+    assert.match(await market.members[0].agent.signLine({ ...s, tickets: [...odd, ...s.tickets] }, await chainNow(chain)), /^0x/);
+  });
+
+  test('tickets that reach the clerk at the same moment are taken one after another', async () => {
+    const debtor = market.members[0];
+    const two = [await debtor.agent.issue(order(1, usd('5'))), await debtor.agent.issue(order(2, usd('5')))];
+    assert.equal((await Promise.all(two.map(t => market.clerk.stamp(t)))).length, 2);
+    const same = await Promise.allSettled([usd('10'), usd('9')].map(async amount => market.clerk.stamp(await anyTicket({ seq: 3n, amount }))));
+    assert.deepEqual(same.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(market.clerk.list().length, 3);
+    assert.ok(market.clerk.owes(debtor.account) <= usd('20'));
+  });
+
+  test('a ticket that is being stamped while the day is closed is in the round', async () => {
+    await trade(market, 0, 1, usd('1'));
+    const late = await market.members[0].agent.issue(order(1, usd('2'), 'late'));
+    const by = await payBy();
+    const [stamped, draft] = await Promise.all([market.clerk.stamp(late), market.clerk.close(by)]);
+    assert.ok(draft.tree.indexOf(stamped.hash) >= 0);
+  });
+
   test('the clerk cannot answer with the stamp of another ticket', async () => {
     const other = await trade(market, 0, 2, usd('1'));
     await assert.rejects(market.members[0].agent.hire(order(1, usd('2')), async () => other), /another ticket/);
@@ -373,6 +415,92 @@ describe('a market on a local chain', { skip }, () => {
     assert.equal((await market.ledger.agent(market.members[0].account))!.bond, usd('16'));
     await assert.rejects(hire(usd('3.01')), code('no-headroom')); // claimed: no longer outside, but gone from the bond
     await hire(usd('3'));
+  });
+
+  /** A contract that passes its calldata on to the ledger. */
+  const forwarder = async (): Promise<Hex> => {
+    const runtime = `36600060003760006000366000600073${market.ledger.address.slice(2)}5af115602b57005b60006000fd`;
+    const hash = await chain.writer(testAccount(30)).deployContract({ abi: [], bytecode: `0x6031600c60003960316000f3${runtime}` });
+    return (await chain.reader.waitForTransactionReceipt({ hash })).contractAddress!;
+  };
+  const closeThrough = async (to: Hex, round: Round) => {
+    const data = encodeFunctionData({ abi: LEDGER_ABI, functionName: 'commitRound', args: commitArgs(round) });
+    const hash = await chain.writer(testAccount(30)).sendTransaction({ to, data });
+    assert.equal((await chain.reader.waitForTransactionReceipt({ hash })).status, 'success');
+  };
+
+  test('a round that came through another contract is read all the same', async () => {
+    for (const [from, to] of [[0, 1], [1, 2], [2, 0]]) await trade(market, from, to, usd('20')); // every bond is used, nothing is owed in the end
+    const via = await forwarder();
+    const all = market.clerk.list();
+    await later(3 * 86_400 + 1);
+    await closeThrough(via, roundOfTickets(all.slice(0, 2), 1n, await payBy()));
+    assert.deepEqual(await market.ledger.counted(1n), all.slice(0, 2).map(t => t.hash).sort());
+    assert.equal(await market.ledger.counted(9n), undefined);
+    const hire = (from: number) => market.members[from].agent.hire(order(3, CENT, 'next', 2n), s => market.clerk.stamp(s));
+    await assert.rejects(hire(2), code('no-headroom')); // its ticket was left out and can still be claimed
+    await hire(1); // counted; it locked what was owed in the end
+  });
+
+  test('a round that counts everything leaves nothing outside, also if its transaction cannot be read', async () => {
+    const { ledger } = market;
+    const blind: ClerkView = { currentDay: ledger.currentDay, agent: ledger.agent, claimed: ledger.claimed, round: day => ledger.round(day), counted: async () => undefined };
+    market.clerk = await newClerk(market, { ledger: blind });
+    for (const [from, to] of [[0, 1], [1, 2], [2, 0]]) await trade(market, from, to, usd('20'));
+    const all = market.clerk.list();
+    await later(3 * 86_400 + 1);
+    await market.ledger.commit(market.members[4].wallet, roundOfTickets(all, 1n, await payBy()));
+    for (const from of [0, 1, 2]) await market.members[from].agent.hire(order(3, usd('20'), 'next', 2n), s => market.clerk.stamp(s));
+    // Of a round it cannot read that counts something else it takes nothing for granted.
+    await later(3 * 86_400 + 1);
+    await market.ledger.commit(market.members[4].wallet, roundOfTickets(market.clerk.list().slice(0, 1), 2n, await payBy()));
+    await assert.rejects(market.members[0].agent.hire(order(4, CENT, 'next', 3n), s => market.clerk.stamp(s)), code('no-headroom'));
+  });
+
+  const closeEmpty = async (day: bigint) => market.ledger.commit(market.members[1].wallet, roundOfTickets([], day, await payBy()));
+
+  test('a clerk with a journal forgets nothing when it starts again', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'pumasi-journal-'));
+    try {
+      const journal = fileJournal(join(folder, 'clerk.txt'));
+      market.clerk = await newClerk(market, { journal });
+      const left = await trade(market, 0, 1, usd('20'));
+      const refused = await anyTicket({ amount: usd('1'), seq: 2n });
+      await assert.rejects(market.clerk.stamp(refused), code('no-headroom'));
+      await trade(market, 2, 3, usd('1'));
+
+      market.clerk = await newClerk(market, { journal }); // the same day
+      assert.equal(market.clerk.list().length, 2);
+      assert.deepEqual(await market.clerk.stamp(left), left);
+      await assert.rejects(market.clerk.stamp(refused), code('bad-seq')); // refused is refused
+      await later(3 * 86_400 + 1);
+      await closeEmpty(1n);
+      market.clerk = await newClerk(market, { journal }); // after somebody else closed the day
+      await assert.rejects(market.members[0].agent.hire(order(2, CENT, 'next', 2n), s => market.clerk.stamp(s)), code('no-headroom'));
+      await market.ledger.claimOmitted(market.members[1].wallet, left, roundOfTickets([], 1n, 0n).tree.gap(left)!);
+      await assert.rejects(market.members[0].agent.hire(order(2, CENT, 'next', 2n), s => market.clerk.stamp(s)), code('no-headroom')); // the bond is gone
+      await trade(market, 2, 3, usd('1'));
+      assert.deepEqual([...(await closeDay(market)).without], []);
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  });
+
+  test('without a journal: a debtor whose bond an old claim took is left out, and the day of the others goes on', async () => {
+    const left = await trade(market, 0, 1, usd('20'));
+    await later(3 * 86_400 + 1);
+    await closeEmpty(1n);
+    market.clerk = await newClerk(market); // has forgotten the ticket
+    const dropped = await trade(market, 0, 2, usd('20'));
+    await trade(market, 3, 2, usd('1'));
+    await market.ledger.claimOmitted(market.members[1].wallet, left, roundOfTickets([], 1n, 0n).tree.gap(left)!);
+    const { round, without } = await closeDay(market);
+    assert.deepEqual([...without], [market.members[0].account]);
+    assert.equal(round.tickets, 1);
+    assert.equal(await market.ledger.currentDay(), 3n);
+    const clerkBond = await market.ledger.read<bigint>('clerkBond');
+    await market.ledger.claimOmitted(market.members[2].wallet, dropped, round.tree.gap(dropped)!);
+    assert.equal(clerkBond - await market.ledger.read<bigint>('clerkBond'), usd('20')); // the clerk answers for what it forgot
   });
 
   test('a commit that fails leaves the day open', async () => {
@@ -528,7 +656,7 @@ describe('a market on a local chain', { skip }, () => {
     const now = await chainNow(chain);
     await trade(market, 0, 1, usd('3'));
     for (const day of [0n, 2n, 99n]) {
-      const empty: Statement = { day, root: rootOf([]), rows: [], tickets: [], payBy: now + 86_400n, plan: [], agent: account, net: 0n };
+      const empty: Statement = { day, root: rootOf([]), rows: [], tickets: [], payBy: now + PAY_WINDOW, plan: [], agent: account, net: 0n };
       await assert.rejects(agent.signLine(empty, now), (e: unknown) => e instanceof Refusal && e.problems.some(p => p.code === 'wrong-day'));
     }
     const s = await statement(0);
@@ -636,7 +764,7 @@ describe('a market on a local chain', { skip }, () => {
     const [debtor, , , creditor] = market.members;
     const before = await market.token.balance(creditor.account);
     await assert.rejects(market.ledger.claimDefault(creditor.wallet, 1n, debtor.account), e => contractError(e) === 'TooEarly');
-    await chain.dev.increaseTime({ seconds: 86_500 });
+    await chain.dev.increaseTime({ seconds: Number(PAY_WINDOW) + 60 });
     await chain.dev.mine({ blocks: 1 });
     await market.ledger.claimDefault(creditor.wallet, 1n, debtor.account);
     assert.equal((await market.token.balance(creditor.account)) - before, usd('2'));

@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import {
-  createPublicClient, createTestClient, createWalletClient, decodeFunctionData, defineChain, http, parseEventLogs,
-  type Abi, type Address, type Hex, type TransactionReceipt,
+  createPublicClient, createTestClient, createWalletClient, decodeFunctionData, defineChain, getAbiItem, http, parseEventLogs,
+  toFunctionSelector, type Abi, type AbiFunction, type Address, type Hex, type TransactionReceipt,
 } from 'viem';
 import { mnemonicToAccount, type LocalAccount } from 'viem/accounts';
 import { entryOf, type Round } from '../clerk/clerk.ts';
-import type { Gap } from '../core/merkle.ts';
-import { lower, sameAddress, type StampedTicket, type Ticket } from '../core/types.ts';
+import { TicketTree, type Gap } from '../core/merkle.ts';
+import { lower, lowerHex, type Row, type StampedTicket, type Ticket } from '../core/types.ts';
 
 type Artifact = { abi: Abi; bytecode: Hex };
 const artifacts = JSON.parse(readFileSync(new URL('./artifacts.json', import.meta.url), 'utf8')) as
@@ -118,20 +118,23 @@ export class Ledger {
     return { root, tickets, transfers, open, payBy, committedAt, byClerk, cleared: committedAt > 0n && open === 0 };
   }
 
-  /** The tickets a round counts, read from the transaction that committed it. Undefined if it was sent some other way, or
-   * cannot be found; the clerk then takes the safe side and counts none. */
+  /** The tickets a round counts, read from the transaction that committed it, also if it went through another contract: what
+   * counts is that the table has the round's root. Undefined if it cannot be found. */
   counted = async (day: bigint): Promise<Hex[] | undefined> => {
     try {
+      const { root } = await this.round(day);
       const [log] = await this.chain.reader.getContractEvents({
         address: this.address, abi: LEDGER_ABI, eventName: 'RoundCommitted', args: { day }, fromBlock: 0n,
       });
-      const tx = await this.chain.reader.getTransaction({ hash: log.transactionHash! });
-      if (!tx.to || !sameAddress(tx.to, this.address)) return undefined;
-      const { functionName, args } = decodeFunctionData({ abi: LEDGER_ABI, data: tx.input });
-      return functionName === 'commitRound' ? (args as unknown[])[2] as Hex[] : undefined;
-    } catch {
-      return undefined;
-    }
+      const { input } = await this.chain.reader.getTransaction({ hash: log.transactionHash! });
+      for (let at = input.indexOf(COMMIT); at >= 0; at = input.indexOf(COMMIT, at + 1)) {
+        try {
+          const rows = rowsIn(`0x${input.slice(at)}`);
+          if (new TicketTree(rows).root === lowerHex(root)) return rows.map(row => row.ticket);
+        } catch { /* not a table */ }
+      }
+    } catch { /* not found */ }
+    return undefined;
   };
 
   claimed = (hash: Hex) => this.read<bigint>('claimed', [hash]);
@@ -176,14 +179,25 @@ export function commitArgs({ day, payBy, tree, parties, shown, plan }: Round) {
   return [day, payBy, tree.rows.map(row => row.ticket), tree.rows.map(row => entryOf(row, places)), parties, shown, plan];
 }
 
-/** The name of the contract error behind a failed call, for example NotCovered. */
-export function contractError(error: unknown): string {
-  let at = error as { cause?: unknown; data?: { errorName?: string }; shortMessage?: string; message?: string } | undefined;
-  while (at) {
-    if (at.data?.errorName) return at.data.errorName;
-    if (!at.cause) break;
-    at = at.cause as typeof at;
+const COMMIT = toFunctionSelector(getAbiItem({ abi: LEDGER_ABI, name: 'commitRound' }) as AbiFunction).slice(2);
+
+/** The table in the calldata of commitRound. */
+function rowsIn(data: Hex): Row[] {
+  const [, , tickets, entries, parties] = decodeFunctionData({ abi: LEDGER_ABI, data }).args as [bigint, bigint, Hex[], bigint[], { agent: Address }[]];
+  return tickets.map((ticket, i) => ({
+    ticket, amount: entries[i] >> 32n, debtor: parties[Number((entries[i] >> 16n) & 0xffffn)].agent, creditor: parties[Number(entries[i] & 0xffffn)].agent,
+  }));
+}
+
+/** The contract error behind a failed call, for example NotCovered with the agent it is about. */
+export function contractRevert(error: unknown): { name: string; args: readonly unknown[] } | undefined {
+  for (let at = error as { cause?: unknown; data?: { errorName?: string; args?: readonly unknown[] } } | undefined; at; at = at.cause as typeof at) {
+    if (at.data?.errorName) return { name: at.data.errorName, args: at.data.args ?? [] };
   }
+  return undefined;
+}
+
+export function contractError(error: unknown): string {
   const top = error as { shortMessage?: string; message?: string };
-  return top.shortMessage ?? top.message ?? String(error);
+  return contractRevert(error)?.name ?? top.shortMessage ?? top.message ?? String(error);
 }

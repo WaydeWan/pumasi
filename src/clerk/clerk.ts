@@ -1,3 +1,4 @@
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { TicketRejected, type LedgerView } from '../agent/agent.ts';
 import { compact, hashLine, hashRefusal, hashStamp, hashTicket, recover, signHash } from '../core/eip712.ts';
 import { rowOf, TicketTree } from '../core/merkle.ts';
@@ -15,11 +16,20 @@ export type RejectCode =
 
 /** What the clerk reads from the ledger. */
 export type ClerkView = LedgerView & {
+  round: (day: bigint) => Promise<{ root: Hex }>;
   /** Hashes of the tickets that a committed round counts, or undefined if they cannot be found. */
   counted: (day: bigint) => Promise<Hex[] | undefined>;
   /** What has been paid from bonds for a ticket that was not counted. */
   claimed: (hash: Hex) => Promise<bigint>;
 };
+
+/** Where a clerk writes down what it stamped and refused, so that a restart forgets nothing. Without one it keeps its books
+ * in memory, and its bond answers for what it forgets. */
+export type Journal = { read: () => string[]; write: (line: string) => void };
+export const fileJournal = (path: string): Journal => ({
+  read: () => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []),
+  write: line => appendFileSync(path, `${line}\n`),
+});
 
 export type Party = { agent: Address; sig: Hex };
 export type Shown = { seq: bigint; job: Hex; sigR: Hex; sigVs: Hex; stampR: Hex; stampVs: Hex };
@@ -58,15 +68,34 @@ export class Clerk {
   private readonly tickets = new Map<bigint, Map<Hex, StampedTicket>>();
   private readonly seqs = new Map<string, bigint>();
   /** Stamped tickets that a round somebody else committed left out: they can be claimed from their debtors' bonds. */
-  private outside: StampedTicket[] = [];
+  private readonly outside: StampedTicket[] = [];
+  /** Days that are over and whose left-out tickets are in `outside`. */
+  private readonly past = new Set<bigint>();
+  private readonly journal: Journal | undefined;
   private closed = false;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(options: { domain: Domain; key: Hex; day: bigint; ledger: ClerkView }) {
+  constructor(options: { domain: Domain; key: Hex; day: bigint; ledger: ClerkView; journal?: Journal }) {
     this.domain = options.domain;
     this.key = options.key;
     this.day = options.day;
     this.ledger = options.ledger;
+    this.journal = options.journal;
+    for (const line of this.journal?.read() ?? []) {
+      const { ticket: t, hash, debtorSig, stamp, refused } = JSON.parse(line);
+      if (refused) this.seqs.set(refused.key, BigInt(refused.seq));
+      else this.enter({ ticket: { ...t, amount: BigInt(t.amount), day: BigInt(t.day), seq: BigInt(t.seq) }, hash, debtorSig, stamp });
+    }
+  }
+
+  private enter(stamped: StampedTicket): void {
+    const { day, debtor, seq } = stamped.ticket;
+    this.seqs.set(`${day}/${lower(debtor)}`, seq);
+    this.tickets.set(day, (this.tickets.get(day) ?? new Map<Hex, StampedTicket>()).set(stamped.hash, stamped));
+  }
+
+  private write(entry: unknown): void {
+    this.journal?.write(JSON.stringify(entry, (_, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)));
   }
 
   list(day = this.day): StampedTicket[] {
@@ -110,7 +139,10 @@ export class Clerk {
     const debtorKey = `${ticket.day}/${lower(ticket.debtor)}`;
     const next = (this.seqs.get(debtorKey) ?? 0n) + 1n;
     const refuse = async (code: RejectCode, message: string): Promise<never> => {
-      if (ticket.seq === next) this.seqs.set(debtorKey, next); // used up: this ticket will never be stamped
+      if (ticket.seq === next) { // used up: this ticket will never be stamped
+        this.write({ refused: { key: debtorKey, seq: next } });
+        this.seqs.set(debtorKey, next);
+      }
       throw new TicketRejected(code, message, await signHash(this.key, hashRefusal(this.domain, hash, code)));
     };
     if (ticket.seq !== next) {
@@ -126,7 +158,7 @@ export class Clerk {
 
     const list = this.list();
     const agents = new Set([...list, { ticket }].flatMap(x => [lower(x.ticket.debtor), lower(x.ticket.creditor)]));
-    if (worstBytes(list.length + 1, agents.size) > MAX_BYTES) return refuse('day-full', 'the day is full, the next one opens soon');
+    if (worstBytes(list.length + 1, agents.size) > MAX_BYTES) return refuse('day-full', 'the day is full');
     const orders = list.filter(x => sameAddress(x.ticket.debtor, ticket.debtor)).length;
     if (orders >= MAX_PER_DEBTOR) return refuse('too-many', `one agent orders at most ${MAX_PER_DEBTOR} jobs a day`);
     const covered = debtor.headroom - await this.claimable(ticket.debtor);
@@ -134,21 +166,32 @@ export class Clerk {
     if (after > covered) return refuse('no-headroom', `the debtor would have ordered ${after}, its bond covers ${covered}`);
 
     const stamped = { ticket, hash, debtorSig, stamp: await signHash(this.key, hashStamp(this.domain, hash)) };
-    this.seqs.set(debtorKey, next);
-    this.tickets.set(day, (this.tickets.get(day) ?? new Map()).set(hash, stamped));
+    this.write(stamped);
+    this.enter(stamped);
     return stamped;
   }
 
-  /** The ledger's day. If it has moved on without the clerk, somebody closed the day with the stamped tickets. */
+  /** The ledger's day. Of the days that are over, whatever their rounds left out stays claimable from its debtor's bond. */
   private async today(): Promise<bigint> {
     const day = await this.ledger.currentDay();
+    for (const over of this.tickets.keys()) {
+      if (over >= day || this.past.has(over)) continue;
+      const left = await this.leftOut(over);
+      this.outside.push(...left);
+      this.past.add(over);
+    }
     if (day !== this.day) {
-      const counted = new Set((await this.ledger.counted(this.day) ?? []).map(lowerHex));
-      this.outside.push(...this.list(this.day).filter(x => !counted.has(x.hash)));
       this.day = day;
       this.closed = false;
     }
     return day;
+  }
+
+  private async leftOut(day: bigint): Promise<StampedTicket[]> {
+    const list = this.list(day);
+    if (new TicketTree(list.map(rowOf)).root === lowerHex((await this.ledger.round(day)).root)) return []; // the table is this list
+    const counted = new Set((await this.ledger.counted(day) ?? []).map(lowerHex));
+    return list.filter(x => !counted.has(x.hash));
   }
 
   private async claimable(debtor: Address): Promise<bigint> {
@@ -159,12 +202,13 @@ export class Clerk {
     return sum;
   }
 
-  /** Closes the day and nets it. From here on no ticket is stamped, so every stamped ticket is in the table. */
-  close(payBy: bigint): Promise<Draft> {
+  /** Closes the day and nets it. From here on no ticket is stamped, so every stamped ticket is in the table. `without` are
+   * debtors whose orders are left out because the ledger says that their bond no longer covers them. */
+  close(payBy: bigint, without?: ReadonlySet<Address>): Promise<Draft> {
     return this.enqueue(async () => {
       await this.today();
       this.closed = true;
-      return this.draft(payBy);
+      return this.draft(payBy, without);
     });
   }
 
@@ -180,8 +224,8 @@ export class Clerk {
   }
 
   /** What the day adds up to so far. Nothing is final until the round is on the ledger. */
-  draft(payBy: bigint, day = this.day): Draft {
-    return draftOf(this.list(day), day, payBy);
+  draft(payBy: bigint, without?: ReadonlySet<Address>): Draft {
+    return draftOf(this.list().filter(x => !without?.has(lower(x.ticket.debtor))), this.day, payBy);
   }
 
   statementFor(draft: Draft, account: Address): Statement {

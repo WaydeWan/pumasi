@@ -8,10 +8,11 @@ import {
 /** `values` are the numbers and addresses behind the sentence, for a page that says it in another language. */
 export type Problem = { code: ProblemCode; detail: string; values?: Record<string, string> };
 export type ProblemCode =
-  | 'wrong-day' | 'rows-unsorted' | 'wrong-root' | 'ticket-missing' | 'ticket-changed' | 'not-my-debt' | 'wrong-net'
+  | 'wrong-day' | 'rows-unsorted' | 'wrong-root' | 'ticket-missing' | 'ticket-changed' | 'not-my-debt' | 'refused-ticket' | 'wrong-net'
   | 'bad-plan' | 'bad-deadline';
 
-export const MIN_PAY_WINDOW = 3600n;
+/** A day at least, as on the ledger. */
+export const MIN_PAY_WINDOW = 86_400n;
 export const MAX_PAY_WINDOW = 7n * 86_400n;
 
 export type Known = {
@@ -19,6 +20,8 @@ export type Known = {
   held: readonly StampedTicket[];
   /** Every ticket the agent ever signed, stamped or not, by its hash. */
   signed: ReadonlyMap<Hex, SignedTicket>;
+  /** Tickets for which it has the clerk's signed refusal. */
+  refused?: ReadonlySet<Hex>;
   /** The day the ledger has open. */
   day: bigint;
   now: bigint;
@@ -26,7 +29,7 @@ export type Known = {
 
 /** Everything an agent checks before it signs its line. A credit it does not know is no reason to refuse: it costs the
  * agent nothing, and the debtor vouches for it. */
-export function checkStatement(statement: Statement, { held, signed, day, now }: Known): Problem[] {
+export function checkStatement(statement: Statement, { held, signed, refused, day, now }: Known): Problem[] {
   const problems: Problem[] = [];
   const add = (code: ProblemCode, detail: string, values?: Record<string, string>) => problems.push({ code, detail, values });
   const me = statement.agent;
@@ -56,6 +59,11 @@ export function checkStatement(statement: Statement, { held, signed, day, now }:
   // whose stamp never arrived, with another amount next to it.
   for (const row of rows) {
     if (!sameAddress(row.debtor, me) || reported.has(lowerHex(row.ticket))) continue;
+    if (refused?.has(lowerHex(row.ticket))) {
+      add('refused-ticket', `the table counts my ticket to ${short(row.creditor)} over ${row.amount} units, which the clerk refused in writing`,
+        { other: row.creditor, amount: row.amount.toString() });
+      continue;
+    }
     const mine = signed.get(lowerHex(row.ticket));
     if (mine && mine.ticket.day === statement.day && sameRow(row, rowOf(mine))) continue;
     add('not-my-debt', `the table says that I owe ${short(row.creditor)} ${row.amount} units, but I never signed that ticket`,

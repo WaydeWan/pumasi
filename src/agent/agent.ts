@@ -56,6 +56,7 @@ export class PumasiAgent {
   private readonly signed = new Map<Hex, SignedTicket>();
   /** Signed tickets that have neither a stamp nor a refusal yet. */
   private readonly unanswered = new Map<Hex, SignedTicket>();
+  private readonly refused = new Set<Hex>();
   private readonly issued = new Map<bigint, bigint>();
   private orders: Promise<unknown> = Promise.resolve();
   private readonly paidThroughHsp = new Set<string>();
@@ -78,7 +79,8 @@ export class PumasiAgent {
   // ---------------------------------------------------------------- as the one who hires
   /** Signs the ticket for an accepted job and has it stamped. Orders go one after another, because the clerk takes an
    * agent's tickets in the order of their numbers. A ticket is a debt as soon as it is stamped, so one whose answer got
-   * lost keeps its number and is sent again before the next one. Only the clerk's signed refusal ends it. */
+   * lost keeps its number and is sent again before the next one, until there is a stamp or a signed refusal. (The ledger
+   * does not read refusals: a clerk that stamps a refused ticket after all breaks its word, and this agent will not sign.) */
   hire(order: Order, stamp: Stamper): Promise<StampedTicket> {
     const result = this.orders.then(async () => {
       const day = await this.ledger.currentDay();
@@ -99,7 +101,10 @@ export class PumasiAgent {
     try {
       stamped = await stamp(signed);
     } catch (error) {
-      if (await this.isRefused(signed.hash, error)) this.unanswered.delete(signed.hash);
+      if (await this.isRefused(signed.hash, error)) {
+        this.unanswered.delete(signed.hash);
+        this.refused.add(signed.hash);
+      }
       throw error;
     }
     if (hashTicket(this.domain, stamped.ticket) !== signed.hash) throw new Error('the clerk answered with another ticket');
@@ -134,9 +139,10 @@ export class PumasiAgent {
 
   // ---------------------------------------------------------------- as the one who works
   /** Takes the ticket for a job. Throws unless it says exactly what was agreed on, for the day the ledger has open, with
-   * both signatures, and the debtor's bond covers everything it owes this agent today. Only the clerk knows what else it
-   * owes; that much an agent can see for itself. Work that waits for a ticket should not start before this returns. */
-  async keep(stamped: StampedTicket, deal: Deal): Promise<void> {
+   * both signatures. A valid ticket is kept in any case. `covered` says whether the debtor's bond covers everything it owes
+   * this agent today: if not, work that waits for the ticket should not start. Only the clerk knows what the debtor owes to
+   * others; that much an agent can see for itself. */
+  async keep(stamped: StampedTicket, deal: Deal): Promise<{ covered: boolean; owed: bigint; bond: bigint }> {
     const { ticket } = stamped;
     if (!sameAddress(ticket.creditor, this.account)) throw new Error('the ticket does not pay me');
     if (!sameAddress(ticket.debtor, deal.debtor) || !sameAddress(ticket.creditor, deal.creditor)) throw new Error('the ticket is between other agents');
@@ -144,12 +150,10 @@ export class PumasiAgent {
     if (lowerHex(ticket.job) !== lowerHex(jobHash(deal.job))) throw new Error('the ticket is for another job');
     const day = await this.ledger.currentDay();
     if (ticket.day !== deal.day || ticket.day !== day) throw new Error(`the ticket is for day ${ticket.day}, the ledger has day ${day} open`);
-    const hash = hashTicket(this.domain, ticket);
-    const others = this.tickets(day).filter(x => x.hash !== hash && sameAddress(x.ticket.debtor, ticket.debtor));
-    const owed = others.reduce((sum, x) => sum + x.ticket.amount, ticket.amount);
-    const bond = (await this.ledger.agent(ticket.debtor))?.headroom ?? 0n;
-    if (owed > bond) throw new Error(`the debtor would owe me ${owed}, its bond covers ${bond}`);
     await this.take(stamped);
+    const owed = this.tickets(day).reduce((sum, x) => (sameAddress(x.ticket.debtor, ticket.debtor) ? sum + x.ticket.amount : sum), 0n);
+    const bond = (await this.ledger.agent(ticket.debtor))?.headroom ?? 0n;
+    return { covered: owed <= bond, owed, bond };
   }
 
   /** Puts a ticket into the book. Throws if a signature is wrong or the ticket is not about this agent. */
@@ -184,10 +188,13 @@ export class PumasiAgent {
   async review(statement: Statement, now: bigint): Promise<Problem[]> {
     if (!sameAddress(statement.agent, this.account)) return [{ code: 'wrong-net', detail: 'this statement is for somebody else' }];
     for (const handed of statement.tickets) {
-      if (!this.book.has(hashTicket(this.domain, handed.ticket))) await this.take(handed).catch(() => {}); // an invalid one proves nothing
+      try {
+        const hash = hashTicket(this.domain, handed.ticket);
+        if (!this.book.has(hash) && !this.refused.has(hash)) await this.take(handed);
+      } catch { /* an invalid one proves nothing */ }
     }
     return checkStatement({ ...statement, agent: this.account }, {
-      held: this.tickets(), signed: this.signed, day: await this.ledger.currentDay(), now,
+      held: this.tickets(), signed: this.signed, refused: this.refused, day: await this.ledger.currentDay(), now,
     });
   }
 

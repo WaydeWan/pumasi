@@ -152,7 +152,8 @@ test('an agent finds every way to change its day', () => {
   assert.deepEqual(codes(statement, known), []);
   assert.deepEqual(codes(statement, { ...known, day: 2n }), ['wrong-day']);
   assert.deepEqual(codes({ ...statement, root: `0x${'11'.repeat(32)}` }, known), ['wrong-root']);
-  assert.deepEqual(codes({ ...statement, payBy: known.now + 60n }, known), ['bad-deadline']);
+  for (const short of [60n, 3600n, 86_399n]) assert.deepEqual(codes({ ...statement, payBy: known.now + short }, known), ['bad-deadline']);
+  assert.deepEqual(codes({ ...statement, payBy: known.now + 86_400n }, known), []);
   assert.deepEqual(codes({ ...statement, payBy: known.now + 8n * 86_400n }, known), ['bad-deadline']);
   assert.deepEqual(codes({ ...statement, net: statement.net + 1n }, known), ['wrong-net']);
   // A debt it never signed.
@@ -174,6 +175,14 @@ test('a hash that the agent knows is not enough: the row must be what it signed,
   // Yesterday's ticket, which yesterday's round has counted, in today's table.
   const old = { ...unanswered, ticket: { ...unanswered.ticket, day: 0n } };
   assert.deepEqual(check([old], { held: [old], signed: new Map([[old.hash, old]]) }), ['not-my-debt']);
+});
+
+test('an agent does not sign for a ticket that the clerk refused in writing', () => {
+  const refused = pay(1, 2, 5n, 1);
+  const { statement } = day([refused, pay(2, 3, 5n, 2)]);
+  const known: Known = { held: [], signed: new Map([[refused.hash, refused]]), day: 1n, now: 1000n };
+  assert.deepEqual(codes(statement, known), []);
+  assert.deepEqual(codes(statement, { ...known, refused: new Set([refused.hash]) }), ['refused-ticket']);
 });
 
 test('an agent finds a ticket that was left out or changed, whoever of the two it is', () => {
@@ -281,6 +290,14 @@ test('the plan is as short as it can be: brute force agrees for small villages',
     check(nets, plan);
     assert.equal(plan.length, fewest(values));
   }
+});
+
+test('two groups that settle among themselves are found, where paying by size would mix them', () => {
+  // 7 = 4 + 3 and 6 = 5 + 1: two groups of three need four payments. Largest to largest needs five.
+  const nets = new Map([[1, -7n], [2, 4n], [3, 3n], [4, 6n], [5, -5n], [6, -1n]].map(([n, v]) => [address(Number(n)), v as bigint]));
+  const plan = settlementPlan(nets);
+  check(nets, plan);
+  assert.equal(plan.length, 4);
 });
 
 test('the plan is the same whatever the order of the tickets', () => {

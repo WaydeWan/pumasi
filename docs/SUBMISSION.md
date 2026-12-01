@@ -70,7 +70,7 @@ The payment agent uses all eight tools of the *HSP Agentic Payment* guide in the
 mandate (one line per creditor), `get_order`, `estimate_fee`, `prepare_payment`, `finalize_payment`, `submit_payment`, `query_payment` until
 `payment-finalized`. The owner is asked twice, as in the guide. Two things differ, and `docs/HSP.md` says why: the three order fields are
 confirmed together with one press, and both approvals come before the wallet signs, so that a "no" leaves no signature behind. Before the
-owner is asked, the order HSP holds and every field to be signed are compared with the bill on the ledger; twenty tests play an HSP that
+owner is asked, the order HSP holds and every field to be signed are compared with the bill on the ledger; more than twenty tests play an HSP that
 changes its answers. The payees' agents sign receipts that carry HSP's `payment_request_id` and transaction hash.
 
 ![The owner's approval card](https://raw.githubusercontent.com/WaydeWan/pumasi/main/docs/img/3-pay.jpg)

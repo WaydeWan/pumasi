@@ -4,7 +4,7 @@ import { PumasiAgent } from '../agent/agent.ts';
 import { Clerk, type Round } from '../clerk/clerk.ts';
 import { pumasiDomain } from '../core/eip712.ts';
 import { lower, type Domain } from '../core/types.ts';
-import { Ledger, Token, testAccount, type Chain } from './ledger.ts';
+import { Ledger, Token, contractRevert, testAccount, type Chain } from './ledger.ts';
 
 /** Accounts of the local chain: 0 deploys, 1 is the clerk, 2 is HSP's executor, agents start at 10. */
 export const DEPLOYER = 0;
@@ -96,9 +96,12 @@ export async function chainNow(chain: Chain): Promise<bigint> {
   return (await chain.reader.getBlock()).timestamp;
 }
 
+/** A day to pay, and an hour for everything that happens before the round is in a block. */
+export const PAY_WINDOW = 90_000n;
+
 /** Everybody reviews and signs, then the clerk commits the round. */
 export async function closeDay(market: Market, {
-  payWindow = 86_400n,
+  payWindow = PAY_WINDOW,
   ask,
   onSilent,
   timeoutMs,
@@ -109,14 +112,25 @@ export async function closeDay(market: Market, {
   timeoutMs?: number;
 } = {}) {
   const { clerk } = market;
-  const now = await chainNow(market.chain);
-  const draft = await clerk.close(now + payWindow);
-  const round = await clerk.assemble(draft, (account, statement) => {
-    const sign = () => market.memberOf(account).agent.signLine(statement, now);
-    return ask ? ask(account, sign) : sign();
-  }, { onSilent, timeoutMs });
-  const receipt = await commit(market, round);
-  return { round, receipt };
+  const without = new Set<Address>();
+  for (;;) {
+    const now = await chainNow(market.chain);
+    const draft = await clerk.close(now + payWindow, without);
+    const round = await clerk.assemble(draft, (account, statement) => {
+      const sign = () => market.memberOf(account).agent.signLine(statement, now);
+      return ask ? ask(account, sign) : sign();
+    }, { onSilent, timeoutMs });
+    try {
+      return { round, receipt: await commit(market, round), without };
+    } catch (error) {
+      // An old claim took a debtor's bond after its tickets were stamped. The others do not wait for it: its orders are left
+      // out, and whoever worked for it claims them.
+      const reason = contractRevert(error);
+      const debtor = reason?.name === 'NotCovered' ? lower(reason.args[0] as string) : undefined;
+      if (!debtor || without.has(debtor)) throw error;
+      without.add(debtor);
+    }
+  }
 }
 
 /** Sends the round to the ledger. If it does not get there, the day goes on. */

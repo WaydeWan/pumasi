@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { Address, Hex } from 'viem';
 import { CENT, draftOf, shownFor, TicketRejected, type Draft, type Party, type Round } from '../clerk/clerk.ts';
-import { chainNow, commit, demoKey, openMarket, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
+import { chainNow, commit, demoKey, openMarket, PAY_WINDOW, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
 import { commitArgs, connect, contractError, LEDGER_ABI, type Chain } from '../chain/ledger.ts';
 import { lineOf, type Problem } from '../core/statement.ts';
 import { rowOf, TicketTree } from '../core/merkle.ts';
@@ -209,7 +209,7 @@ export class Village extends EventEmitter {
     const { market } = this;
     this.lines = [];
     const now = await chainNow(market.chain);
-    this.draft = await market.clerk.close(now + 86_400n);
+    this.draft = await market.clerk.close(now + PAY_WINDOW);
     this.tell('draft', this.draftView());
     const signed = new Map<Address, Hex>();
     for (const v of VILLAGERS) {
@@ -376,6 +376,7 @@ export class Village extends EventEmitter {
   async cheat(kind: CheatKind): Promise<CheatResult> {
     if (this.bills.some(b => !['open', 'paid', 'failed'].includes(b.status))) throw new Error('wait until the payment in progress is finished');
     this.notPlaying();
+    if (this.phase === 'closing') throw new Error('wait until the market is cleared');
     const steps: CheatResult['steps'] = [];
     const say: Say = (who, key, ok, values = {}) => steps.push({ who, key, values, ok });
     this.playing = true;
@@ -393,7 +394,7 @@ export class Village extends EventEmitter {
     const { market } = this;
     const now = await chainNow(market.chain);
     const fresh = () => {
-      const draft = market.clerk.draft(now + 86_400n);
+      const draft = market.clerk.draft(now + PAY_WINDOW);
       if (draft.tickets === 0) throw new Error('let the agents trade first');
       return draft;
     };
@@ -548,7 +549,7 @@ export class Village extends EventEmitter {
     const payouts = bill.payouts.map(p => ({ ...p, account: this.member(p.to).account }));
     const before = await Promise.all(payouts.map(p => market.token.balance(p.account)));
     say(bill.debtor, 'doesNotPay', true, { amount: bill.total });
-    await market.chain.dev.increaseTime({ seconds: 86_500 });
+    await market.chain.dev.increaseTime({ seconds: this.round!.payBy + 60 - Number(await chainNow(market.chain)) });
     await market.chain.dev.mine({ blocks: 1 });
     await market.ledger.claimDefault(market.clerkWallet, day, debtor.account);
     const after = await Promise.all(payouts.map(p => market.token.balance(p.account)));

@@ -91,7 +91,7 @@ as empty and the bond pays. `testABlockedPayeeDoesNotBlockTheRound`, `testABlock
 **What the owner signs.** The payment agent compares the order HSP holds (id, team, items, total, chain, token, recipient, nothing added)
 and the data to sign (exactly an EIP-3009 authorization on our chain and token, recipient, payer, amount, valid now and for less than a day,
 nonce, `cart_hash`) with the bill on the ledger before it shows the card, and refuses otherwise. A fee on top needs a limit the owner set.
-Twenty tests named `a lying HSP: …`
+More than twenty tests named `a lying HSP: …`
 
 **"No" means no.** Both approvals come before the wallet signs, so after a "no" at either of them there is no signature. What the page and
 its API show never holds one. `the owner says no, at whichever of the two questions: nothing is signed and nothing is sent`

@@ -188,7 +188,9 @@ describe('a whole village day', { skip }, () => {
   });
 
   test('the market clears: everybody signs, the round is on the ledger', async () => {
-    const round = await village.closeDay();
+    const closing = village.closeDay();
+    await assert.rejects(village.cheat('silent'), /until the market is cleared/);
+    const round = await closing;
     assert.equal(village.lines.length, VILLAGERS.length);
     assert.ok(village.lines.every(l => l.signed && l.problems.length === 0));
     assert.equal(round.tickets, village.jobs.filter(j => !j.rejected).length + 1); // one was ordered by hand above

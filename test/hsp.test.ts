@@ -194,6 +194,7 @@ describe('paying through HSP on a local chain', { skip }, () => {
   };
   const inSeconds = (n: number) => String(Math.floor(Date.now() / 1000) + n);
   const lies: [string, string, (d: any) => void, RegExp][] = [
+    ['a token that needs Permit2', 'get_chain_config', d => { d.networks[0].tokens[0].payment_protocol = 'permit2'; }, /permit2 protocol is not supported/],
     ['the recipient of the signed message', 'prepare_payment', d => { d.eip712.message.to = thief(); }, /another address/],
     ['the amount', 'prepare_payment', d => { d.eip712.message.value = '9000000'; d.token_total_raw = '9000000'; }, /agreed net/],
     ['a smaller amount', 'prepare_payment', d => { d.eip712.message.value = '1'; d.token_total_raw = '1'; }, /agreed net/],
