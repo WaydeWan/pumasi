@@ -6,8 +6,8 @@ interface IERC20 {
 }
 
 /// @title PayBox
-/// @notice The payment address of one net transfer. HSP pays this address, and only the ledger can
-///         empty it. The chain itself then sees that the payment arrived, so the payee cannot deny it.
+/// @notice The payment address of one debtor's bill for one market day. HSP pays this address, and only
+///         the ledger can empty it. The chain itself then sees the payment, so no payee can deny it.
 contract PayBox {
     address private immutable ledger = msg.sender;
 
@@ -111,6 +111,14 @@ contract PumasiLedger {
         bool referenced;
     }
 
+    /// @dev All of one debtor's transfers of a day. The debtor pays them with one payment into its pay box.
+    struct Bill {
+        uint128 total;
+        uint128 open;
+        uint32 start; // index of its first transfer
+        uint32 count;
+    }
+
     // ------------------------------------------------------------------ constants
     uint64 public constant MIN_PAY_WINDOW = 1 hours;
     uint64 public constant MAX_PAY_WINDOW = 7 days;
@@ -148,6 +156,7 @@ contract PumasiLedger {
     mapping(address => Agent) private _agents;
     mapping(uint64 => Round) public rounds;
     mapping(uint64 => Transfer[]) private _transfers;
+    mapping(uint64 => mapping(address => Bill)) public bills;
     /// @notice Ticket counted for a silent participant: keccak256(ticket hash, participant).
     mapping(bytes32 => bool) public counted;
     /// @notice Ticket paid through claimOmitted or claimUncounted.
@@ -171,13 +180,14 @@ contract PumasiLedger {
         uint64 indexed day, bytes32 root, uint32 tickets, uint256 parties, uint256 transfers, uint256 total, uint64 payBy
     );
     event Forced(uint64 indexed day, address indexed agent, uint256 tickets, int128 net);
-    event TransferOpened(uint64 indexed day, uint32 indexed index, address from, address to, uint128 amount, address box);
+    event TransferOpened(uint64 indexed day, uint32 indexed index, address from, address to, uint128 amount);
+    event BillOpened(uint64 indexed day, address indexed debtor, uint128 amount, address box);
     event TransferSettled(uint64 indexed day, uint32 indexed index, Status status);
     event HspReference(uint64 indexed day, uint32 indexed index, string paymentRequestId, bytes32 txHash);
     event RoundCleared(uint64 indexed day);
     event Suspended(address indexed agent, uint64 day, uint128 shortfall);
     event OmissionPaid(uint64 indexed day, bytes32 indexed ticket, address to, uint128 fromDebtor, uint128 fromClerk);
-    event BoxSwept(uint64 indexed day, uint32 indexed index, uint256 amount);
+    event BoxSwept(uint64 indexed day, address indexed debtor, uint256 amount);
     event Owed(address indexed to, uint256 amount);
 
     // ------------------------------------------------------------------ errors
@@ -322,7 +332,7 @@ contract PumasiLedger {
     ///         transfers, and every one of them is covered by the debtor's locked bond.
     /// @param root Merkle root over the ticket hashes, sorted ascending.
     /// @param parties Participants, sorted by address. Each signed its line or is proved by its tickets.
-    /// @param plan The net transfers. They must add up exactly to the participants' nets.
+    /// @param plan The net transfers, sorted by payer and payee. They must add up to the participants' nets.
     function commitRound(
         uint64 day,
         bytes32 root,
@@ -417,6 +427,9 @@ contract PumasiLedger {
         for (uint256 i; i < plan.length; ++i) {
             Pay calldata p = plan[i];
             if (p.amount == 0 || p.from == p.to) revert BadPlan();
+            if (i != 0 && (p.from < plan[i - 1].from || (p.from == plan[i - 1].from && p.to <= plan[i - 1].to))) {
+                revert NotSorted();
+            }
             uint256 from = _find(parties, p.from);
             uint256 to = _find(parties, p.to);
             // A debtor only pays and a creditor only receives, otherwise money would take a detour.
@@ -425,7 +438,12 @@ contract PumasiLedger {
             sums[to] += int256(uint256(p.amount));
             total += p.amount;
             _transfers[day].push(Transfer(p.from, p.to, p.amount, Status.Open, false));
-            emit TransferOpened(day, uint32(i), p.from, p.to, p.amount, payBox(day, uint32(i)));
+            emit TransferOpened(day, uint32(i), p.from, p.to, p.amount);
+            Bill storage b = bills[day][p.from];
+            if (b.count == 0) b.start = uint32(i);
+            ++b.count;
+            b.total += p.amount;
+            b.open += p.amount;
         }
         for (uint256 i; i < parties.length; ++i) {
             if (sums[i] != int256(parties[i].net)) revert BadNet(parties[i].agent);
@@ -435,22 +453,22 @@ contract PumasiLedger {
             uint256 available = a.bond - a.locked;
             if (needed > available) revert NotCovered(parties[i].agent, needed, available);
             a.locked += uint128(needed);
+            emit BillOpened(day, parties[i].agent, uint128(needed), payBox(day, parties[i].agent));
         }
     }
 
     // ------------------------------------------------------------------ paying
-    /// @notice Settles a transfer whose money arrived in its pay box. Anyone may call it.
-    function collect(uint64 day, uint32 index) external nonReentrant {
-        Transfer storage t = _openTransfer(day, index);
-        uint256 got = _pullBox(day, index);
-        if (got < t.amount) revert NotPaid(got, t.amount);
-        _settle(day, index, t, Status.PaidBox);
-        _send(t.to, t.amount);
-        if (got > t.amount) _send(t.from, got - t.amount);
+    /// @notice Settles a debtor's bill once its money arrived in the pay box. Anyone may call it.
+    function collect(uint64 day, address debtor) external nonReentrant {
+        uint256 due = _openBill(day, debtor);
+        uint256 got = _pullBox(day, debtor);
+        if (got < due) revert NotPaid(got, due);
+        _settleBill(day, debtor, Status.PaidBox);
+        if (got > due) _send(debtor, got - due);
     }
 
-    /// @notice The payee's signed receipt for an HSP payment. On its own it settles a transfer that HSP
-    ///         paid on another chain; after `collect` it only records the HSP reference.
+    /// @notice A payee's signed receipt for an HSP payment. On its own it settles a transfer that HSP paid
+    ///         to the payee on another chain; after `collect` it only records the HSP reference.
     function confirmPaid(
         uint64 day,
         uint32 index,
@@ -473,42 +491,40 @@ contract PumasiLedger {
 
     /// @notice Fallback without HSP: pays the payee in the ledger's token. Anyone may pay for the debtor.
     function payDirect(uint64 day, uint32 index) external nonReentrant {
-        Transfer storage t = _openTransfer(day, index);
+        Transfer storage t = _transfer(day, index);
+        if (t.status != Status.Open) revert NotOpen();
         _settle(day, index, t, Status.PaidDirect);
         _pull(msg.sender, t.amount);
         _send(t.to, t.amount);
     }
 
-    /// @notice After the deadline the payee is paid from the debtor's bond and the debtor is suspended.
+    /// @notice After the deadline the payees are paid from the debtor's bond and the debtor is suspended.
     ///         Money that did reach the pay box counts first, so a payer who paid is never defaulted.
-    function claimDefault(uint64 day, uint32 index) external nonReentrant {
-        Transfer storage t = _openTransfer(day, index);
+    function claimDefault(uint64 day, address debtor) external nonReentrant {
+        uint256 due = _openBill(day, debtor);
         if (block.timestamp <= rounds[day].payBy) revert TooEarly();
-        uint256 got = _pullBox(day, index);
-        if (got >= t.amount) {
-            _settle(day, index, t, Status.PaidBox);
-            _send(t.to, t.amount);
-            if (got > t.amount) _send(t.from, got - t.amount);
+        uint256 got = _pullBox(day, debtor);
+        if (got >= due) {
+            _settleBill(day, debtor, Status.PaidBox);
+            if (got > due) _send(debtor, got - due);
             return;
         }
-        _settle(day, index, t, Status.Defaulted);
-        uint128 shortfall = t.amount - uint128(got);
-        Agent storage a = _agents[t.from];
+        uint128 shortfall = uint128(due - got);
+        Agent storage a = _agents[debtor];
         a.bond -= shortfall;
         totalBond -= shortfall;
         a.suspended = true;
-        emit Suspended(t.from, day, shortfall);
-        _send(t.to, t.amount);
+        emit Suspended(debtor, day, shortfall);
+        _settleBill(day, debtor, Status.Defaulted);
     }
 
-    /// @notice Money that reached a box after its transfer was settled goes back to the payer.
-    function sweepBox(uint64 day, uint32 index) external nonReentrant {
-        Transfer storage t = _transfer(day, index);
-        if (t.status == Status.Open) revert NotOpen();
-        uint256 got = _pullBox(day, index);
+    /// @notice Money that reached a box with nothing left to pay goes back to the debtor.
+    function sweepBox(uint64 day, address debtor) external nonReentrant {
+        if (bills[day][debtor].open != 0) revert NotOpen();
+        uint256 got = _pullBox(day, debtor);
         if (got == 0) revert BadAmount();
-        emit BoxSwept(day, index, got);
-        _send(t.from, got);
+        emit BoxSwept(day, debtor, got);
+        _send(debtor, got);
     }
 
     function withdrawOwed(address recipient) external nonReentrant {
@@ -576,14 +592,14 @@ contract PumasiLedger {
         return _transfers[day][index];
     }
 
-    /// @notice The address HSP pays for this transfer.
-    function payBox(uint64 day, uint32 index) public view returns (address) {
+    /// @notice The address a debtor pays its whole bill of a day to, through HSP or any other way.
+    function payBox(uint64 day, address debtor) public view returns (address) {
         return address(
             uint160(
                 uint256(
                     keccak256(
                         abi.encodePacked(
-                            bytes1(0xff), address(this), _salt(day, index), keccak256(type(PayBox).creationCode)
+                            bytes1(0xff), address(this), _salt(day, debtor), keccak256(type(PayBox).creationCode)
                         )
                     )
                 )
@@ -648,8 +664,21 @@ contract PumasiLedger {
         if (taken != 0) emit ClerkBond(clerkBond);
     }
 
+    /// @dev Pays every open transfer of a bill. The money must already be in this contract.
+    function _settleBill(uint64 day, address debtor, Status status) private {
+        Bill storage b = bills[day][debtor];
+        uint32 end = b.start + b.count;
+        for (uint32 i = b.start; i < end; ++i) {
+            Transfer storage t = _transfers[day][i];
+            if (t.status != Status.Open) continue;
+            _settle(day, i, t, status);
+            _send(t.to, t.amount);
+        }
+    }
+
     function _settle(uint64 day, uint32 index, Transfer storage t, Status status) private {
         t.status = status;
+        bills[day][t.from].open -= t.amount;
         _agents[t.from].locked -= t.amount;
         emit TransferSettled(day, index, status);
         if (--rounds[day].open == 0) emit RoundCleared(day);
@@ -660,21 +689,21 @@ contract PumasiLedger {
         t = _transfers[day][index];
     }
 
-    function _openTransfer(uint64 day, uint32 index) private view returns (Transfer storage t) {
-        t = _transfer(day, index);
-        if (t.status != Status.Open) revert NotOpen();
+    function _openBill(uint64 day, address debtor) private view returns (uint256 due) {
+        due = bills[day][debtor].open;
+        if (due == 0) revert NotOpen();
     }
 
-    function _salt(uint64 day, uint32 index) private pure returns (bytes32) {
-        return keccak256(abi.encode(day, index));
+    function _salt(uint64 day, address debtor) private pure returns (bytes32) {
+        return keccak256(abi.encode(day, debtor));
     }
 
-    function _pullBox(uint64 day, uint32 index) private returns (uint256) {
-        address box = payBox(day, index);
+    function _pullBox(uint64 day, address debtor) private returns (uint256) {
+        address box = payBox(day, debtor);
         if (box.code.length == 0) {
             // Nothing to fetch: do not deploy a box for it.
             if (IERC20(token).balanceOf(box) == 0) return 0;
-            new PayBox{salt: _salt(day, index)}();
+            new PayBox{salt: _salt(day, debtor)}();
         }
         return PayBox(box).pull(token);
     }

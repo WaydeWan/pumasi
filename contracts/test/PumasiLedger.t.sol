@@ -368,6 +368,76 @@ contract PumasiLedgerTest is Base {
         _rejected(abi.encodeWithSelector(PumasiLedger.BadPlan.selector), root, 4, by, p, plan);
     }
 
+    function testThePlanMustBeSorted() public {
+        bytes32 root = plant(_tickets());
+        uint64 by = payBySoon();
+        PumasiLedger.Pay[] memory plan = new PumasiLedger.Pay[](2);
+        plan[0] = pay(0, 3, uint128(USD));
+        plan[1] = pay(0, 3, uint128(USD)); // the same pair twice
+        _rejected(
+            abi.encodeWithSelector(PumasiLedger.NotSorted.selector),
+            root,
+            4,
+            by,
+            parties(_nets(), root, 4, by, plan),
+            plan
+        );
+    }
+
+    /// @dev One debtor, two creditors: one payment into one box pays both.
+    function testOnePaymentSettlesAWholeBill() public {
+        int128[] memory nets = new int128[](4);
+        nets[0] = -int128(int256(7 * USD));
+        nets[1] = int128(int256(4 * USD));
+        nets[3] = int128(int256(3 * USD));
+        PumasiLedger.Pay[] memory plan = new PumasiLedger.Pay[](2);
+        plan[0] = pay(0, 1, uint128(4 * USD));
+        plan[1] = pay(0, 3, uint128(3 * USD));
+        PumasiLedger.Ticket[] memory list = new PumasiLedger.Ticket[](2);
+        list[0] = ticket(0, 1, uint128(4 * USD), 1);
+        list[1] = ticket(0, 3, uint128(3 * USD), 2);
+        bytes32 root = plant(list);
+        uint64 by = payBySoon();
+        commit(root, 2, by, parties(nets, root, 2, by, plan), plan);
+        (uint128 total, uint128 open, uint32 start, uint32 count) = ledger.bills(1, accounts[0]);
+        assertEq(total, 7 * USD, "total");
+        assertEq(open, 7 * USD, "open");
+        assertEq(start, 0, "start");
+        assertEq(count, 2, "two payees");
+        address box = ledger.payBox(1, accounts[0]);
+        uint256 one = usdc.balanceOf(accounts[1]);
+        uint256 three = usdc.balanceOf(accounts[3]);
+        vm.prank(accounts[0]);
+        usdc.transfer(box, 7 * USD);
+        ledger.collect(1, accounts[0]);
+        assertEq(usdc.balanceOf(accounts[1]) - one, 4 * USD, "first payee");
+        assertEq(usdc.balanceOf(accounts[3]) - three, 3 * USD, "second payee");
+    }
+
+    /// @dev One transfer is settled by a receipt, the box only has to cover the rest.
+    function testABillCanBePaidInSeveralWays() public {
+        int128[] memory nets = new int128[](4);
+        nets[0] = -int128(int256(7 * USD));
+        nets[1] = int128(int256(4 * USD));
+        nets[3] = int128(int256(3 * USD));
+        PumasiLedger.Pay[] memory plan = new PumasiLedger.Pay[](2);
+        plan[0] = pay(0, 1, uint128(4 * USD));
+        plan[1] = pay(0, 3, uint128(3 * USD));
+        PumasiLedger.Ticket[] memory list = new PumasiLedger.Ticket[](1);
+        list[0] = ticket(0, 1, 1, 1);
+        bytes32 root = plant(list);
+        uint64 by = payBySoon();
+        commit(root, 1, by, parties(nets, root, 1, by, plan), plan);
+        ledger.confirmPaid(1, 0, "PAY-1", bytes32(uint256(1)), receipt(1, 1, 0, "PAY-1", bytes32(uint256(1))));
+        address box = ledger.payBox(1, accounts[0]);
+        vm.prank(accounts[0]);
+        usdc.transfer(box, 3 * USD);
+        ledger.collect(1, accounts[0]);
+        assertTrue(ledger.getTransfer(1, 0).status == PumasiLedger.Status.PaidReceipt, "receipt");
+        assertTrue(ledger.getTransfer(1, 1).status == PumasiLedger.Status.PaidBox, "box");
+        assertEq(ledger.agentInfo(accounts[0]).locked, 0, "unlocked");
+    }
+
     function testAStrangerInThePlanFails() public {
         bytes32 root = plant(_tickets());
         uint64 by = payBySoon();
@@ -573,11 +643,11 @@ contract PumasiLedgerTest is Base {
     // ------------------------------------------------------------------ paying
     function testHspPaysTheBoxAndAnyoneCollects() public {
         _commitDay1();
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         uint256 before = usdc.balanceOf(accounts[3]);
         vm.prank(accounts[0]);
         usdc.transfer(box, 2 * USD); // HSP executes this transfer
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         assertEq(usdc.balanceOf(accounts[3]) - before, 2 * USD, "payee paid");
         assertEq(usdc.balanceOf(box), 0, "box empty");
         assertEq(ledger.agentInfo(accounts[0]).locked, 0, "unlocked");
@@ -588,34 +658,34 @@ contract PumasiLedgerTest is Base {
 
     function testCollectNeedsTheFullAmount() public {
         _commitDay1();
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         vm.expectRevert(abi.encodeWithSelector(PumasiLedger.NotPaid.selector, 0, 2 * USD));
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         vm.prank(accounts[0]);
         usdc.transfer(box, 2 * USD - 1);
         vm.expectRevert(abi.encodeWithSelector(PumasiLedger.NotPaid.selector, 2 * USD - 1, 2 * USD));
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         assertEq(usdc.balanceOf(box), 2 * USD - 1, "a failed collect leaves the money in the box");
     }
 
     function testOverpaymentGoesBackToTheDebtor() public {
         _commitDay1();
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         vm.prank(accounts[0]);
         usdc.transfer(box, 3 * USD);
         uint256 before = usdc.balanceOf(accounts[0]);
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         assertEq(usdc.balanceOf(accounts[0]) - before, USD, "refund");
     }
 
     function testAPayeeCannotDenyAPaymentInTheBox() public {
         _commitDay1();
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         vm.prank(accounts[0]);
         usdc.transfer(box, 2 * USD);
         vm.warp(block.timestamp + 2 days);
         vm.prank(accounts[3]);
-        ledger.claimDefault(1, 0); // the payee pretends it was never paid
+        ledger.claimDefault(1, accounts[0]); // the payee pretends it was never paid
         assertEq(ledger.agentInfo(accounts[0]).bond, BOND, "bond untouched");
         assertTrue(!ledger.agentInfo(accounts[0]).suspended, "not suspended");
         assertTrue(ledger.getTransfer(1, 0).status == PumasiLedger.Status.PaidBox, "counted as paid");
@@ -623,11 +693,11 @@ contract PumasiLedgerTest is Base {
 
     function testALatePaymentStillCounts() public {
         _commitDay1();
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         vm.warp(block.timestamp + 2 days);
         vm.prank(accounts[0]);
         usdc.transfer(box, 2 * USD);
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         assertTrue(!ledger.agentInfo(accounts[0]).suspended, "fine");
     }
 
@@ -635,30 +705,30 @@ contract PumasiLedgerTest is Base {
         _commitDay1();
         vm.prank(accounts[0]);
         ledger.payDirect(1, 0);
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         vm.prank(accounts[0]);
         usdc.transfer(box, 2 * USD);
         uint256 before = usdc.balanceOf(accounts[0]);
-        ledger.sweepBox(1, 0);
+        ledger.sweepBox(1, accounts[0]);
         assertEq(usdc.balanceOf(accounts[0]) - before, 2 * USD, "returned");
         vm.prank(accounts[0]);
         usdc.transfer(box, 1); // the box still works afterwards
-        ledger.sweepBox(1, 0);
+        ledger.sweepBox(1, accounts[0]);
         assertEq(usdc.balanceOf(box), 0, "empty");
     }
 
     function testAnOpenBoxCannotBeSwept() public {
         _commitDay1();
         vm.expectRevert(PumasiLedger.NotOpen.selector);
-        ledger.sweepBox(1, 0);
+        ledger.sweepBox(1, accounts[0]);
     }
 
     function testOnlyTheLedgerEmptiesABox() public {
         _commitDay1();
-        address at = ledger.payBox(1, 0);
+        address at = ledger.payBox(1, accounts[0]);
         vm.prank(accounts[0]);
         usdc.transfer(at, 2 * USD);
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         vm.prank(accounts[3]);
         vm.expectRevert(PayBox.NotLedger.selector);
         PayBox(at).pull(address(usdc));
@@ -674,10 +744,10 @@ contract PumasiLedgerTest is Base {
 
     function testReceiptAfterCollectOnlyAddsTheReference() public {
         _commitDay1();
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         vm.prank(accounts[0]);
         usdc.transfer(box, 2 * USD);
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         bytes memory sig = receipt(3, 1, 0, "PAY-REQ-1", keccak256("tx"));
         ledger.confirmPaid(1, 0, "PAY-REQ-1", keccak256("tx"), sig);
         assertTrue(ledger.getTransfer(1, 0).referenced, "referenced");
@@ -703,7 +773,7 @@ contract PumasiLedgerTest is Base {
         _commitDay1();
         bytes memory sig = receipt(3, 1, 0, "PAY-REQ-1", keccak256("tx"));
         vm.warp(block.timestamp + 1 days + 1);
-        ledger.claimDefault(1, 0);
+        ledger.claimDefault(1, accounts[0]);
         vm.expectRevert(PumasiLedger.NotOpen.selector);
         ledger.confirmPaid(1, 0, "PAY-REQ-1", keccak256("tx"), sig);
     }
@@ -721,19 +791,19 @@ contract PumasiLedgerTest is Base {
 
     function testAnUnknownTransferCannotBeTouched() public {
         vm.expectRevert(PumasiLedger.NotOpen.selector);
-        ledger.collect(1, 0);
+        ledger.collect(1, accounts[0]);
         vm.expectRevert(PumasiLedger.NotOpen.selector);
-        ledger.claimDefault(3, 9);
+        ledger.claimDefault(3, accounts[1]);
     }
 
     // ------------------------------------------------------------------ default
     function testDefaultIsPaidFromTheBond() public {
         _commitDay1();
         vm.expectRevert(PumasiLedger.TooEarly.selector);
-        ledger.claimDefault(1, 0);
+        ledger.claimDefault(1, accounts[0]);
         vm.warp(block.timestamp + 1 days + 1);
         uint256 before = usdc.balanceOf(accounts[3]);
-        ledger.claimDefault(1, 0);
+        ledger.claimDefault(1, accounts[0]);
         assertEq(usdc.balanceOf(accounts[3]) - before, 2 * USD, "payee made whole");
         PumasiLedger.Agent memory a = ledger.agentInfo(accounts[0]);
         assertEq(a.bond, BOND - 2 * USD, "bond");
@@ -747,12 +817,12 @@ contract PumasiLedgerTest is Base {
 
     function testPartOfAPaymentReducesTheDefault() public {
         _commitDay1();
-        address box = ledger.payBox(1, 0);
+        address box = ledger.payBox(1, accounts[0]);
         vm.prank(accounts[0]);
         usdc.transfer(box, USD);
         vm.warp(block.timestamp + 1 days + 1);
         uint256 before = usdc.balanceOf(accounts[3]);
-        ledger.claimDefault(1, 0);
+        ledger.claimDefault(1, accounts[0]);
         assertEq(usdc.balanceOf(accounts[3]) - before, 2 * USD, "full amount");
         assertEq(ledger.agentInfo(accounts[0]).bond, BOND - USD, "half from the bond");
     }
@@ -968,19 +1038,24 @@ contract PumasiLedgerTest is Base {
             before[i] = usdc.balanceOf(accounts[i]) + ledger.agentInfo(accounts[i]).bond;
         }
         commit(root, 1, by, parties(nets, root, 1, by, plan), plan);
-        for (uint32 i; i < plan.length; ++i) {
-            uint256 way = uint256(how) % 3;
-            address box = ledger.payBox(1, i);
-            if (way == 0) {
-                vm.prank(plan[i].from);
-                usdc.transfer(box, plan[i].amount);
-                ledger.collect(1, i);
-            } else if (way == 1) {
+        if (how % 3 == 1) {
+            for (uint32 i; i < plan.length; ++i) {
                 vm.prank(plan[i].from);
                 ledger.payDirect(1, i);
-            } else {
-                vm.warp(uint256(by) + 1);
-                ledger.claimDefault(1, i);
+            }
+        } else {
+            for (uint256 i; i < 4; ++i) {
+                (, uint128 due,,) = ledger.bills(1, accounts[i]);
+                if (due == 0) continue;
+                address box = ledger.payBox(1, accounts[i]);
+                if (how % 3 == 0) {
+                    vm.prank(accounts[i]);
+                    usdc.transfer(box, due);
+                    ledger.collect(1, accounts[i]);
+                } else {
+                    vm.warp(uint256(by) + 1);
+                    ledger.claimDefault(1, accounts[i]);
+                }
             }
         }
         for (uint256 i; i < 4; ++i) {

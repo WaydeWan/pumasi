@@ -63,9 +63,15 @@ contract Handler is Base {
         }
     }
 
+    /// @dev Money this agent has put into boxes of bills that are still open.
     function boxed(uint256 agent) external view returns (uint256 sum) {
         for (uint256 i; i < open.length; ++i) {
-            if (open[i].from == agent) sum += usdc.balanceOf(ledger.payBox(open[i].day, open[i].index));
+            if (open[i].from != agent) continue;
+            bool first = true;
+            for (uint256 j; j < i; ++j) {
+                if (open[j].from == agent && open[j].day == open[i].day) first = false;
+            }
+            if (first) sum += usdc.balanceOf(ledger.payBox(open[i].day, accounts[agent]));
         }
     }
 
@@ -108,13 +114,14 @@ contract Handler is Base {
     function payThroughBox(uint256 pick, uint256 percent) public {
         if (open.length == 0) return;
         Open memory o = open[pick % open.length];
-        address box = ledger.payBox(o.day, o.index);
-        uint256 part = (uint256(o.amount) * bound(percent, 0, 150)) / 100;
+        address box = ledger.payBox(o.day, accounts[o.from]);
+        (, uint128 due,,) = ledger.bills(o.day, accounts[o.from]);
+        uint256 part = (uint256(due) * bound(percent, 0, 150)) / 100;
         vm.prank(accounts[o.from]);
         usdc.transfer(box, part);
-        if (usdc.balanceOf(box) < o.amount) return;
-        ledger.collect(o.day, o.index);
-        _done(pick % open.length);
+        if (usdc.balanceOf(box) < due) return;
+        ledger.collect(o.day, accounts[o.from]);
+        _billDone(o.day, o.from);
     }
 
     function payDirectly(uint256 pick) public {
@@ -122,9 +129,8 @@ contract Handler is Base {
         Open memory o = open[pick % open.length];
         vm.prank(accounts[o.from]);
         ledger.payDirect(o.day, o.index);
-        uint256 left = usdc.balanceOf(ledger.payBox(o.day, o.index));
-        if (left != 0) ledger.sweepBox(o.day, o.index);
         _done(pick % open.length);
+        _sweep(o);
     }
 
     function confirm(uint256 pick) public {
@@ -136,9 +142,8 @@ contract Handler is Base {
         usdc.transfer(accounts[o.to], o.amount);
         bytes memory sig = receipt(o.to, o.day, o.index, "PAY", bytes32(pick));
         ledger.confirmPaid(o.day, o.index, "PAY", bytes32(pick), sig);
-        uint256 left = usdc.balanceOf(ledger.payBox(o.day, o.index));
-        if (left != 0) ledger.sweepBox(o.day, o.index);
         _done(pick % open.length);
+        _sweep(o);
     }
 
     function default_(uint256 pick) public {
@@ -146,8 +151,8 @@ contract Handler is Base {
         Open memory o = open[pick % open.length];
         (,,,, uint64 payBy,) = ledger.rounds(o.day);
         if (block.timestamp <= payBy) vm.warp(uint256(payBy) + 1);
-        ledger.claimDefault(o.day, o.index);
-        _done(pick % open.length);
+        ledger.claimDefault(o.day, accounts[o.from]);
+        _billDone(o.day, o.from);
         ++defaults;
     }
 
@@ -227,6 +232,21 @@ contract Handler is Base {
                 p.shown[n++] = shown(list[i], debtor[i]);
             }
         }
+    }
+
+    function _billDone(uint64 day, uint256 from) private {
+        uint256 i;
+        while (i < open.length) {
+            if (open[i].day == day && open[i].from == from) _done(i);
+            else ++i;
+        }
+    }
+
+    /// @dev Whatever is left in the box of a bill that is now fully paid goes back to the debtor.
+    function _sweep(Open memory o) private {
+        (, uint128 due,,) = ledger.bills(o.day, accounts[o.from]);
+        uint256 left = usdc.balanceOf(ledger.payBox(o.day, accounts[o.from]));
+        if (due == 0 && left != 0) ledger.sweepBox(o.day, accounts[o.from]);
     }
 
     function _done(uint256 at) private {
