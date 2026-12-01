@@ -253,9 +253,9 @@ describe('a market on a local chain', { skip }, () => {
   test('a ticket for a day that is not open is worth nothing, and an agent neither orders nor keeps one', async () => {
     const [a, b] = market.members;
     await assert.rejects(a.agent.hire(order(1, usd('1'), 1, 7n), s => market.clerk.stamp(s)), /day 1 open/);
-    const future = await anyTicket({ day: 7n });
+    const future = await anyTicket({ day: 7n, job: jobHash(1) });
     const stamped = { ...future, stamp: await signHash(demoKey('clerk'), hashStamp(market.domain, future.hash)) };
-    await assert.rejects(b.agent.keep(stamped, { ...deal(0, 1, usd('1')), day: 7n, job: 1 }), /job|day 7/);
+    await assert.rejects(b.agent.keep(stamped, { ...deal(0, 1, usd('1')), day: 7n }), /day 7, the ledger has day 1 open/);
   });
 
   test('the code in the README runs as printed', async () => {
@@ -365,13 +365,14 @@ describe('a market on a local chain', { skip }, () => {
     const { agent } = market.members[0];
     const hire = (amount: bigint) => agent.hire(order(1, amount, amount.toString(), 2n), s => market.clerk.stamp(s));
     await assert.rejects(hire(usd('13.01')), code('no-headroom')); // 20 - 3 locked - 4 that can still be claimed
-    await hire(usd('13'));
+    await hire(usd('10'));
     // The ticket that was left out is paid from the debtor's bond, the clerk's is not touched.
     const clerkBond = await market.ledger.read<bigint>('clerkBond');
     await market.ledger.claimOmitted(market.members[1].wallet, left, round.tree.gap(left)!);
     assert.equal(await market.ledger.read<bigint>('clerkBond'), clerkBond);
     assert.equal((await market.ledger.agent(market.members[0].account))!.bond, usd('16'));
-    await assert.rejects(hire(usd('0.01')), code('no-headroom')); // claimed: no longer outside, but gone from the bond
+    await assert.rejects(hire(usd('3.01')), code('no-headroom')); // claimed: no longer outside, but gone from the bond
+    await hire(usd('3'));
   });
 
   test('a commit that fails leaves the day open', async () => {

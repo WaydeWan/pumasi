@@ -203,6 +203,16 @@ test('an agent checks the payments of everybody, not only its own', () => {
   bad([...plan, { from: address(9), to: address(2), amount: 1n }]);
   bad([...plan, { from: address(3), to: address(8), amount: 1n }]);
   bad(plan.map(p => ({ ...p, amount: 0n })));
+  // Detours that add up: through a debtor, through a creditor, through somebody who is even.
+  const detour = (tickets: StampedTicket[], route: [number, number, bigint][]) => {
+    const other = day(tickets);
+    const way = route.map(([from, to, amount]) => ({ from: address(from), to: address(to), amount }));
+    assert.deepEqual(codes(other.statement, other.known), []);
+    assert.deepEqual(codes({ ...other.statement, plan: way }, other.known), ['bad-plan']);
+  };
+  detour([pay(1, 4, 2n, 1), pay(2, 4, 3n, 2)], [[1, 2, 2n], [2, 4, 5n]]);
+  detour([pay(1, 2, 3n, 1), pay(1, 3, 2n, 2)], [[1, 2, 5n], [2, 3, 2n]]);
+  detour([pay(1, 4, 2n, 1), pay(2, 3, 1n, 2), pay(3, 2, 1n, 3)], [[1, 2, 2n], [2, 4, 2n]]);
 });
 
 // ------------------------------------------------------------------ netting
