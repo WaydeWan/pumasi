@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Pumasi 품앗이</title>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/">
+        <img src="logo.svg" alt="" width="46" height="46" />
+        <span><b>Pumasi</b> <i lang="ko">품앗이</i><small data-t="tagline"></small></span>
+      </a>
+      <ul class="facts" aria-live="off">
+        <li><b id="f-jobs">0</b><span data-t="jobs"></span></li>
+        <li><b id="f-gross">$0.00</b><span data-t="gross"></span></li>
+        <li><b id="f-paid">$0.00</b><span data-t="paidToday"></span></li>
+        <li><b id="f-asked">0</b><span data-t="asked"></span></li>
+      </ul>
+      <div class="side">
+        <nav class="langs" aria-label="Language">
+          <button type="button" data-lang="en">EN</button><button type="button" data-lang="ko">한국어</button><button type="button" data-lang="zh">中文</button>
+        </nav>
+        <p class="status"><span id="s-day"></span><span id="s-block"></span><span id="s-hsp"></span><span id="s-model"></span></p>
+      </div>
+    </header>
+
+    <main>
+      <section class="square" aria-label="Market square">
+        <canvas aria-hidden="true"></canvas>
+        <p class="caption" aria-live="polite"></p>
+      </section>
+
+      <aside class="panel">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="day" aria-selected="true" data-t="ledgerTab"></button>
+          <button type="button" role="tab" data-tab="cheat" aria-selected="false" data-t="cheatTab"></button>
+        </div>
+        <ol class="steps">
+          <li data-step="1"><span data-t="step1"></span></li>
+          <li data-step="2"><span data-t="step2"></span></li>
+          <li data-step="3"><span data-t="step3"></span></li>
+          <li data-step="4"><span data-t="step4"></span></li>
+        </ol>
+        <div id="pane" class="pane"></div>
+        <div id="cheats" class="pane" hidden></div>
+        <div id="action" class="action"></div>
+      </aside>
+    </main>
+
+    <dialog id="book" aria-labelledby="book-title"></dialog>
+    <p id="lost" class="lost" role="alert" hidden data-t="lost"></p>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

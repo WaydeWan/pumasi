@@ -1,11 +1,11 @@
 import { EventEmitter } from 'node:events';
 import type { Address, Hex } from 'viem';
 import { CENT, TicketRejected, type Draft, type Round } from '../clerk/clerk.ts';
-import { Refusal } from '../agent/agent.ts';
-import { chainNow, closeDay, openMarket, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
-import { connect, contractError, type Chain } from '../chain/ledger.ts';
+import { chainNow, openMarket, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
+import { commitArgs, connect, contractError, LEDGER_ABI, type Chain } from '../chain/ledger.ts';
 import { lineOf, type Problem } from '../core/statement.ts';
-import { rootOf } from '../core/merkle.ts';
+import { rootOf, TicketTree } from '../core/merkle.ts';
+import { netAll, settlementPlan } from '../core/netting.ts';
 import { signHash } from '../core/eip712.ts';
 import { lower, sameAddress, type StampedTicket, type Statement } from '../core/types.ts';
 import { HspClient, HspError } from '../hsp/client.ts';
@@ -58,7 +58,10 @@ export type RoundView = {
 };
 
 export type CheatKind = 'drop' | 'inflate' | 'overissue' | 'silent' | 'default' | 'omit' | 'recipient';
-export type CheatResult = { kind: CheatKind; steps: { who: string; text: string; ok: boolean }[]; verdict: string };
+/** A scene in steps. The page turns `key` and `values` into a sentence; amounts are dollars, names are agent ids. */
+export type CheatStep = { who: string; key: string; values: Record<string, string>; ok: boolean };
+export type CheatResult = { kind: CheatKind; steps: CheatStep[]; verdict: string };
+type Say = (who: string, key: string, ok: boolean, values?: Record<string, string>) => void;
 
 export const centsOf = (amount: bigint) => Number(amount / CENT);
 
@@ -335,14 +338,14 @@ export class Village extends EventEmitter {
   async cheat(kind: CheatKind): Promise<CheatResult> {
     if (this.bills.some(b => !['open', 'paid', 'failed'].includes(b.status))) throw new Error('wait until the payment in progress is finished');
     const steps: CheatResult['steps'] = [];
-    const say = (who: string, text: string, ok: boolean) => steps.push({ who, text, ok });
-    const verdict = await this.playCheat(kind, say);
-    const result = { kind, steps, verdict };
+    const say: Say = (who, key, ok, values = {}) => steps.push({ who, key, values, ok });
+    await this.playCheat(kind, say);
+    const result = { kind, steps, verdict: `verdict_${kind}` };
     this.tell('cheat', result);
     return result;
   }
 
-  private async playCheat(kind: CheatKind, say: (who: string, text: string, ok: boolean) => void): Promise<string> {
+  private async playCheat(kind: CheatKind, say: Say): Promise<void> {
     const { market } = this;
     const now = await chainNow(market.chain);
     const fresh = () => {
@@ -358,8 +361,8 @@ export class Village extends EventEmitter {
     const tryCommit = async (round: Round) => {
       try {
         await market.chain.reader.simulateContract({
-          account: market.clerkWallet, address: market.ledger.address, abi: (await import('../chain/ledger.ts')).LEDGER_ABI,
-          functionName: 'commitRound', args: (await import('../chain/ledger.ts')).commitArgs(round),
+          account: market.clerkWallet, address: market.ledger.address, abi: LEDGER_ABI,
+          functionName: 'commitRound', args: commitArgs(round),
         });
         return 'accepted';
       } catch (error) {
@@ -375,32 +378,27 @@ export class Village extends EventEmitter {
       const honest = this.statement(victim, draft)!;
       const leaves = honest.leaves.filter(l => l !== lost.hash);
       const forged: Statement = { ...honest, leaves, root: rootOf(leaves), net: honest.net - lost.ticket.amount };
-      say('clerk', `leaves out a ticket over $${showUsd(lost.ticket.amount)} that ${this.name(this.idOf(lost.ticket.debtor))} signed for ${this.name(victim)}`, true);
-      const problems = agent.review(forged, now);
-      for (const problem of problems) say(victim, this.plain(problem), false);
+      say('clerk', 'drop', true, { amount: showUsd(lost.ticket.amount), debtor: this.idOf(lost.ticket.debtor), victim });
+      for (const problem of agent.review(forged, now)) this.sayProblem(say, victim, problem);
       const round = await signAll(draft, [victim]);
-      const cut: Round = { ...round, root: forged.root, tickets: leaves.length };
-      say('ledger', `commit without the signature: ${await tryCommit(cut)}`, false);
-      return `${this.name(victim)} refuses to sign, and the ledger refuses the round without it.`;
+      say('ledger', 'refusesUnsigned', false, { error: await tryCommit({ ...round, root: forged.root, tickets: leaves.length }) });
+      return;
     }
     if (kind === 'inflate') {
       const draft = fresh();
       const victim = this.poorest(draft);
       const honest = this.statement(victim, draft)!;
       const forged = { ...honest, net: honest.net - USD };
-      say('clerk', `writes $${showUsd(-forged.net)} instead of $${showUsd(-honest.net)} on ${this.name(victim)}'s line`, true);
-      for (const problem of this.member(victim).agent.review(forged, now)) say(victim, this.plain(problem), false);
+      say('clerk', 'inflate', true, { forged: showUsd(-forged.net), honest: showUsd(-honest.net), victim });
+      for (const problem of this.member(victim).agent.review(forged, now)) this.sayProblem(say, victim, problem);
       const round = await signAll(draft, [victim]);
       const me = this.member(victim).account;
       const inflated: Round = { ...round, parties: round.parties.map(p => (p.agent === me ? { ...p, net: forged.net } : p)) };
-      say('ledger', `commit with only ${this.name(victim)}'s own tickets as proof: ${await tryCommit(inflated)}`, false);
-      const signed: Round = {
-        ...round,
-        parties: await Promise.all(round.parties.map(async p => (p.agent === me
-          ? { ...p, net: forged.net, shown: [], sig: await signHash(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`) } : p))),
-      };
-      say('ledger', `commit with a made-up signature: ${await tryCommit(signed)}`, false);
-      return 'A debt needs the debtor’s own signature on the line, or on every ticket behind it.';
+      say('ledger', 'refusesTickets', false, { victim, error: await tryCommit(inflated) });
+      const fakeSig = await signHash(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`);
+      const signed: Round = { ...round, parties: round.parties.map(p => (p.agent === me ? { ...p, net: forged.net, shown: [], sig: fakeSig } : p)) };
+      say('ledger', 'refusesSignature', false, { error: await tryCommit(signed) });
+      return;
     }
     if (kind === 'overissue') {
       if (this.phase !== 'open') throw new Error('open the market first');
@@ -409,27 +407,27 @@ export class Village extends EventEmitter {
       const info = (await market.ledger.agent(account))!;
       const left = market.clerk.net(account) + info.headroom;
       const amount = left - (left % CENT) + CENT;
-      say(greedy, `has $${showUsd(info.headroom)} of bond behind it and can still hire for $${showUsd(left)} today`, true);
-      const hirers = VILLAGERS.filter(v => v.id !== greedy);
-      const signed = await agent.issue({ creditor: this.member(hirers[0].id).account, amount, day: market.clerk.day, job: { kind: 'too much' } });
-      say(greedy, `signs a ticket over $${showUsd(amount)} for ${hirers[0].en}`, true);
+      const other = VILLAGERS.find(v => v.id !== greedy)!.id;
+      say(greedy, 'limit', true, { bond: showUsd(info.headroom), left: showUsd(left) });
+      const signed = await agent.issue({ creditor: this.member(other).account, amount, day: market.clerk.day, job: { kind: 'too much' } });
+      say(greedy, 'tooMuch', true, { amount: showUsd(amount), other });
       try {
         await market.clerk.stamp(signed);
       } catch (error) {
-        say('clerk', `no stamp (${(error as TicketRejected).code}): ${this.money((error as Error).message)}`, false);
+        say('clerk', 'noStamp', false, { error: (error as TicketRejected).code, owed: showUsd(amount - market.clerk.net(account)), bond: showUsd(info.headroom) });
       }
       agent.withdraw(signed.ticket);
-      return `Without a stamp nobody works for it, so ${this.name(greedy)} cannot owe more than its bond.`;
+      return;
     }
     if (kind === 'silent') {
       const draft = fresh();
       const quiet = this.poorest(draft);
-      say(quiet, `owes $${showUsd(-draft.nets.get(this.member(quiet).account)!)} and stops answering on market day`, true);
+      say(quiet, 'silent', true, { amount: showUsd(-draft.nets.get(this.member(quiet).account)!) });
       const round = await signAll(draft, [quiet]);
       const party = round.parties.find(p => p.agent === this.member(quiet).account)!;
-      say('clerk', `shows the ${party.shown.length} tickets ${this.name(quiet)} is part of, with proofs`, true);
-      say('ledger', `recomputes the net from them and answers: ${await tryCommit(round)}`, true);
-      return 'Silence does not help: the round is accepted on the agent’s own signed tickets, and its bond is locked.';
+      say('clerk', 'shows', true, { n: String(party.shown.length), quiet });
+      say('ledger', 'recomputes', true, { answer: await tryCommit(round) });
+      return;
     }
     if (kind === 'recipient') {
       const draft = fresh();
@@ -448,62 +446,59 @@ export class Village extends EventEmitter {
       });
       const thief = this.member(VILLAGERS.find(v => v.id !== payer)!.id).account;
       prepared.eip712.message.to = thief;
-      say('attacker', `changes the recipient in the data ${this.name(payer)} is about to sign from its pay box ${short(box)} to ${short(thief)}`, true);
+      say('attacker', 'swaps', true, { payer, box: short(box), thief: short(thief) });
       try {
         checkPrepared(prepared, {
           terms, wallet: this.member(payer).account, token: market.token.address, chainId: market.chain.chainId, contents,
           gasFeeAdvanced: true, now: Date.now(),
         });
-        say('payment agent', 'signs', true);
+        say('paymentAgent', 'signs', true);
       } catch (error) {
-        say('payment agent', `refuses to sign: ${(error as Error).message}`, false);
+        say('paymentAgent', 'refusesToSign', false, { error: (error as HspError).message });
       }
-      return 'The payment agent compares every field with the bill on the ledger before the owner is even asked.';
+      return;
     }
-    return this.rehearse(() => (kind === 'default' ? this.playDefault(say) : this.playOmission(say, fresh())));
+    await this.rehearse(() => (kind === 'default' ? this.playDefault(say) : this.playOmission(say, fresh())));
   }
 
   /** Plays a scene on the real ledger and then rolls the local chain back. */
-  private async rehearse(scene: () => Promise<string>): Promise<string> {
+  private async rehearse(scene: () => Promise<void>): Promise<void> {
     const id = await this.market.chain.dev.snapshot();
     try {
-      return await scene();
+      await scene();
     } finally {
       await this.market.chain.dev.revert({ id });
     }
   }
 
-  private async playDefault(say: (who: string, text: string, ok: boolean) => void): Promise<string> {
+  private async playDefault(say: Say): Promise<void> {
     const { market } = this;
-    const bill = this.bills.find(b => b.status === 'open' || b.status === 'failed');
+    const bill = this.bills.filter(b => b.status === 'open' || b.status === 'failed').sort((a, b) => Number(b.total) - Number(a.total))[0];
     if (!bill) throw new Error('clear the market first and leave a bill unpaid');
     const day = BigInt(this.round!.day);
     const debtor = this.member(bill.debtor);
     const payouts = bill.payouts.map(p => ({ ...p, account: this.member(p.to).account }));
     const before = await Promise.all(payouts.map(p => market.token.balance(p.account)));
-    say(bill.debtor, `does not pay its bill of $${bill.total}; the deadline passes (the local clock jumps ahead)`, true);
+    say(bill.debtor, 'doesNotPay', true, { amount: bill.total });
     await market.chain.dev.increaseTime({ seconds: 86_500 });
     await market.chain.dev.mine({ blocks: 1 });
     await market.ledger.claimDefault(market.clerkWallet, day, debtor.account);
     const after = await Promise.all(payouts.map(p => market.token.balance(p.account)));
-    for (const [i, p] of payouts.entries()) say('ledger', `pays ${this.name(p.to)} $${showUsd(after[i] - before[i])} from ${this.name(bill.debtor)}'s bond`, true);
+    for (const [i, p] of payouts.entries()) say('ledger', 'paysFromBond', true, { to: p.to, amount: showUsd(after[i] - before[i]), debtor: bill.debtor });
     const info = (await market.ledger.agent(debtor.account))!;
-    say('ledger', `${this.name(bill.debtor)} is suspended, its bond is down to $${showUsd(info.bond)}, headroom $${showUsd(info.headroom)}`, false);
-    return 'The creditors are paid in full. This was a rehearsal: the local chain has been rolled back.';
+    say('ledger', 'suspends', false, { debtor: bill.debtor, bond: showUsd(info.bond), headroom: showUsd(info.headroom) });
   }
 
-  private async playOmission(say: (who: string, text: string, ok: boolean) => void, draft: Draft): Promise<string> {
+  private async playOmission(say: Say, draft: Draft): Promise<void> {
     const { market } = this;
     const victim = this.richest(draft);
     const { account } = this.member(victim);
     const lost = market.clerk.list().find(t => sameAddress(t.ticket.creditor, account))!;
-    const { TicketTree } = await import('../core/merkle.ts');
-    const { netAll, settlementPlan } = await import('../core/netting.ts');
     const kept = market.clerk.list().filter(t => t.hash !== lost.hash);
     const tree = new TicketTree(kept.map(t => t.hash));
     const nets = netAll(kept.map(t => t.ticket));
     const plan = settlementPlan(nets);
-    say('clerk', `commits a round without a $${showUsd(lost.ticket.amount)} ticket it had stamped for ${this.name(victim)}, and nobody is there to object`, true);
+    say('clerk', 'omits', true, { amount: showUsd(lost.ticket.amount), victim });
     const shown = (agent: Address) => kept.filter(t => sameAddress(t.ticket.debtor, agent) || sameAddress(t.ticket.creditor, agent))
       .map((t: StampedTicket) => ({ ticket: t.ticket, debtorSig: t.debtorSig, stamp: t.stamp, index: tree.indexOf(t.hash), proof: tree.proof(tree.indexOf(t.hash)) }));
     const round: Round = {
@@ -511,26 +506,22 @@ export class Village extends EventEmitter {
       parties: [...nets].map(([agent, net]) => ({ agent, net, sig: '0x' as Hex, shown: shown(agent) })),
     };
     const receipt = await market.ledger.commit(market.clerkWallet, round);
-    say('ledger', `accepts it: every debt in it is signed (${receipt.gasUsed} gas, everything checked on chain)`, true);
+    say('ledger', 'acceptsProved', true, { gas: Number(receipt.gasUsed).toLocaleString('en') });
     const before = await market.token.balance(account);
     await market.ledger.claimOmitted(market.clerkWallet, lost, tree.gap(lost.hash)!);
-    const paid = (await market.token.balance(account)) - before;
-    say(victim, `proves with the two neighbours in the sorted tree that its stamped ticket is missing, and is paid $${showUsd(paid)}`, true);
-    return 'A stamp is a promise. A ticket the clerk leaves out is paid from the debtor’s bond, then from the clerk’s own. The local chain has been rolled back.';
+    say(victim, 'provesAbsence', true, { amount: showUsd((await market.token.balance(account)) - before) });
+  }
+
+  private sayProblem(say: Say, who: string, { code, detail, values = {} }: Problem) {
+    const shown: Record<string, string> = { detail };
+    for (const [key, value] of Object.entries(values)) {
+      shown[key] = key === 'other' ? this.idOf(value) : key === 'seq' ? value : showUsd(BigInt(value));
+    }
+    say(who, `problem_${code}`, false, shown);
   }
 
   private richest = (draft: Draft) => this.idOf([...draft.nets].sort((a, b) => (b[1] > a[1] ? 1 : -1))[0][0]);
   private poorest = (draft: Draft) => this.idOf([...draft.nets].sort((a, b) => (a[1] > b[1] ? 1 : -1))[0][0]);
-  private money = (text: string) => text.replace(/\b\d{4,}\b/g, n => `$${showUsd(BigInt(n))}`);
-  private plain = (problem: Problem) => {
-    let text = problem.detail;
-    for (const v of VILLAGERS) {
-      const { account } = this.member(v.id);
-      text = text.replaceAll(short(account), v.en);
-    }
-    return this.money(text).replace(/(\$[\d.]+) units/g, '$1');
-  };
-
   // ---------------------------------------------------------------- what the page needs
   async state() {
     const { market } = this;
@@ -576,8 +567,6 @@ export class Village extends EventEmitter {
     };
   }
 }
-
-export { closeDay };
 
 const toUnits = (text: string): bigint => {
   const [whole, part = ''] = text.split('.');

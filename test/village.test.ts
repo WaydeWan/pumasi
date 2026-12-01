@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import { findTool, startAnvil, type Anvil } from '../src/chain/anvil.ts';
 import { testAccount } from '../src/chain/ledger.ts';
@@ -57,6 +58,8 @@ test('the key comes from the environment or a file and is sent only to the model
   assert.ok(!JSON.stringify(llm).includes('"k"'));
 });
 
+const i18n = readFileSync(new URL('../web/i18n.js', import.meta.url), 'utf8');
+const TEXT = new Function(`${i18n.slice(i18n.indexOf('const TEXT'), i18n.indexOf('export const LANGS'))}; return TEXT;`)() as Record<string, string[]>;
 const skip = findTool('anvil') ? false : 'Foundry (anvil) is not installed';
 
 describe('a whole village day', { skip }, () => {
@@ -98,18 +101,23 @@ describe('a whole village day', { skip }, () => {
 
   test('cheating while the market is open fails in the open', async () => {
     const before = await village.market.chain.reader.getBlockNumber({ cacheTime: 0 });
-    for (const [kind, expected] of [
-      ['drop', /refuses to sign/], ['inflate', /own signature/], ['overissue', /cannot owe more/], ['silent', /Silence does not help/],
-      ['recipient', /compares every field/], ['omit', /A stamp is a promise/],
+    for (const [kind, keys] of [
+      ['drop', ['drop', 'problem_ticket-missing', 'problem_wrong-net', 'problem_bad-plan', 'refusesUnsigned']],
+      ['inflate', ['inflate', 'problem_wrong-net', 'problem_bad-plan', 'refusesTickets', 'refusesSignature']],
+      ['overissue', ['limit', 'tooMuch', 'noStamp']],
+      ['silent', ['silent', 'shows', 'recomputes']],
+      ['recipient', ['swaps', 'refusesToSign']],
+      ['omit', ['omits', 'acceptsProved', 'provesAbsence']],
     ] as const) {
       const result = await village.cheat(kind);
-      assert.match(result.verdict, expected);
-      assert.ok(result.steps.length >= 2, kind);
+      assert.deepEqual(result.steps.map(s => s.key), keys, kind);
+      for (const step of result.steps) assert.ok(`x_${step.key}` in TEXT, `the page has no sentence for ${step.key}`);
+      assert.ok(result.verdict in TEXT);
     }
-    const inflate = await village.cheat('inflate');
-    assert.deepEqual(inflate.steps.filter(s => s.who === 'ledger').map(s => s.text.split(': ')[1]), ['BadNet', 'BadSignature']);
-    const silent = await village.cheat('silent');
-    assert.match(silent.steps.at(-1)!.text, /accepted/);
+    const errors = async (kind: 'inflate' | 'drop') => (await village.cheat(kind)).steps.filter(s => s.who === 'ledger').map(s => s.values.error);
+    assert.deepEqual(await errors('inflate'), ['BadNet', 'BadSignature']);
+    assert.ok((await errors('drop')).every(e => e && e !== 'accepted'));
+    assert.equal((await village.cheat('silent')).steps.at(-1)!.values.answer, 'accepted');
     assert.ok((await village.market.chain.reader.getBlockNumber({ cacheTime: 0 })) >= before);
     assert.equal(await village.market.ledger.currentDay(), 1n); // nothing was committed for real
   });
@@ -130,8 +138,9 @@ describe('a whole village day', { skip }, () => {
   test('a debtor that does not pay is played out and rolled back, clock included', async () => {
     const at = await chainNow(village.market.chain);
     const result = await village.cheat('default');
-    assert.match(result.verdict, /paid in full/);
-    assert.ok(result.steps.some(s => /suspended/.test(s.text)));
+    assert.equal(result.steps.at(0)!.key, 'doesNotPay');
+    assert.equal(result.steps.at(-1)!.key, 'suspends');
+    for (const step of result.steps) assert.ok(`x_${step.key}` in TEXT);
     assert.ok((await chainNow(village.market.chain)) - at < 3600n);
     const { suspended } = (await village.market.ledger.agent(village.member(village.bills[0].debtor).account))!;
     assert.equal(suspended, false);

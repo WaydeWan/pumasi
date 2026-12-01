@@ -3,7 +3,8 @@ import { isSorted, rootOf } from './merkle.ts';
 import { netAll } from './netting.ts';
 import { byAddress, lower, sameAddress, type Address, type Hex, type Line, type Statement, type Ticket } from './types.ts';
 
-export type Problem = { code: ProblemCode; detail: string };
+/** `values` are the numbers and addresses behind the sentence, for a page that says it in another language. */
+export type Problem = { code: ProblemCode; detail: string; values?: Record<string, string> };
 export type ProblemCode =
   | 'wrong-day' | 'leaves-unsorted' | 'wrong-root' | 'ticket-missing' | 'wrong-net' | 'bad-plan' | 'bad-deadline';
 
@@ -17,7 +18,7 @@ export function checkStatement(
   { day, now }: { day: bigint; now: bigint },
 ): Problem[] {
   const problems: Problem[] = [];
-  const add = (code: ProblemCode, detail: string) => problems.push({ code, detail });
+  const add = (code: ProblemCode, detail: string, values?: Record<string, string>) => problems.push({ code, detail, values });
   const me = statement.agent;
 
   if (statement.day !== day) add('wrong-day', `the statement is for day ${statement.day}, not ${day}`);
@@ -28,11 +29,13 @@ export function checkStatement(
   const listed = new Set(statement.leaves.map(leaf => leaf.toLowerCase()));
   for (const { ticket, hash } of own) {
     if (ticket.day !== day || listed.has(hash.toLowerCase())) continue;
-    const role = sameAddress(ticket.debtor, me) ? `my debt to ${short(ticket.creditor)}` : `my income from ${short(ticket.debtor)}`;
-    add('ticket-missing', `${role}, ticket ${ticket.seq} over ${ticket.amount} units, is not in the list`);
+    const owing = sameAddress(ticket.debtor, me);
+    const other = owing ? ticket.creditor : ticket.debtor;
+    add('ticket-missing', `${owing ? 'my debt to' : 'my income from'} ${short(other)}, ticket ${ticket.seq} over ${ticket.amount} units, is not in the list`,
+      { other, amount: ticket.amount.toString(), seq: ticket.seq.toString() });
   }
   const net = netAll(own.filter(x => x.ticket.day === day).map(x => x.ticket)).get(lower(me)) ?? 0n;
-  if (net !== statement.net) add('wrong-net', `my tickets add up to ${net}, the statement says ${statement.net}`);
+  if (net !== statement.net) add('wrong-net', `my tickets add up to ${net}, the statement says ${statement.net}`, { mine: net.toString(), theirs: statement.net.toString() });
 
   const planProblem = checkPlan(statement, me);
   if (planProblem) add('bad-plan', planProblem);
