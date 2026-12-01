@@ -138,7 +138,7 @@ test('what comes from agents, the model or the server cannot put markup into the
   const fields = ['l.brief', 'l.why', 'l.output', 'l.check', 'c.payTo', 'c.payer', 'c.merchantName', 'c.quoteExpiresAt', 'bill.error', 'bill.box',
     'result.error', 'r.root', 'r.tx', 'line.sig', 'x.hash', 'S.team', 'a.en'];
   for (const field of fields) {
-    const raw = new RegExp(`(?<!esc\()(?<!short\()(?<!e = )\b${field.replace('.', '\.')}\b(?=\s*[},])`);
+    const raw = new RegExp(`(?<!esc\\()(?<!short\\()(?<!e = )\\b${field.replace('.', '\\.')}\\b(?=\\s*[},])`);
     assert.equal(raw.exec(source)?.[0], undefined, `${field} is not escaped`);
     assert.ok(source.includes(field), field);
   }
