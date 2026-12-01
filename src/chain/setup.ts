@@ -62,20 +62,15 @@ export async function openMarket(chain: Chain, { agents, bond = 20n * USD, purse
     await ledger.send(deployer, 'fundClerkBond', [clerkBond]);
   }
 
-  const signers = new Map<string, Address>();
-  const signerOf = (account: Address) => signers.get(lower(account));
   const members: Member[] = [];
   for (let i = 0; i < agents; i++) {
     const wallet = testAccount(FIRST_AGENT + i);
     const account = lower(wallet.address);
-    const agent = new PumasiAgent({
-      account, signerKey: demoKey(`agent ${i}`), domain, clerk: clerkAccount.address, signerOf, currentDay: ledger.currentDay,
-    });
+    const agent = new PumasiAgent({ account, signerKey: demoKey(`agent ${i}`), domain, clerk: clerkAccount.address, ledger });
     const posted = typeof bond === 'function' ? bond(i) : bond;
     await token.send(wallet, 'mint', [account, purse + posted]);
     await token.send(wallet, 'approve', [ledger.address, 2n ** 256n - 1n]);
     await ledger.send(wallet, 'register', [agent.signer, posted]);
-    signers.set(account, agent.signer);
     members.push({ wallet, account, agent });
   }
   const clerk = new Clerk({ domain, key: clerkKey, day: await ledger.currentDay(), ledger });

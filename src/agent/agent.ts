@@ -34,6 +34,12 @@ export type Order = { creditor: Address; amount: bigint; day: bigint; job: unkno
 export type Deal = Order & { debtor: Address };
 export type Stamper = (signed: SignedTicket) => Promise<StampedTicket>;
 
+/** What an agent reads from the ledger itself, whatever the clerk says. `headroom` is the bond without what is locked or leaving. */
+export type LedgerView = {
+  currentDay: () => Promise<bigint>;
+  agent: (account: Address) => Promise<{ signer: Address; headroom: bigint } | undefined>;
+};
+
 /** One participant. This class is the whole SDK: a book of tickets and five signatures.
  *
  * - `account` is the wallet that owns the bond and pays or receives through HSP. The agent never holds its key.
@@ -44,8 +50,7 @@ export class PumasiAgent {
   private readonly domain: Domain;
   private readonly clerk: Address;
   private readonly signerKey: Hex;
-  private readonly signerOf: (account: Address) => Address | undefined;
-  private readonly currentDay: () => Promise<bigint>;
+  private readonly ledger: LedgerView;
   /** Stamped tickets and everything this agent signed, by the hash computed here, never by one that was sent. */
   private readonly book = new Map<Hex, StampedTicket>();
   private readonly signed = new Map<Hex, SignedTicket>();
@@ -60,18 +65,14 @@ export class PumasiAgent {
     signerKey: Hex;
     domain: Domain;
     clerk: Address;
-    /** Registered signer of another account, read from the ledger. */
-    signerOf: (account: Address) => Address | undefined;
-    /** The market day the ledger has open. */
-    currentDay: () => Promise<bigint>;
+    ledger: LedgerView;
   }) {
     this.account = lower(options.account);
     this.signerKey = options.signerKey;
     this.signer = privateKeyToAccount(options.signerKey).address;
     this.domain = options.domain;
     this.clerk = options.clerk;
-    this.signerOf = options.signerOf;
-    this.currentDay = options.currentDay;
+    this.ledger = options.ledger;
   }
 
   // ---------------------------------------------------------------- as the one who hires
@@ -80,7 +81,7 @@ export class PumasiAgent {
    * lost keeps its number and is sent again before the next one. Only the clerk's signed refusal ends it. */
   hire(order: Order, stamp: Stamper): Promise<StampedTicket> {
     const result = this.orders.then(async () => {
-      const day = await this.currentDay();
+      const day = await this.ledger.currentDay();
       if (order.day !== day) throw new Error(`the order is for day ${order.day}, the ledger has day ${day} open`);
       for (const waiting of [...this.unanswered.values()]) {
         if (waiting.ticket.day !== order.day) continue;
@@ -132,16 +133,22 @@ export class PumasiAgent {
   }
 
   // ---------------------------------------------------------------- as the one who works
-  /** Takes the ticket for a job this agent delivered. Throws unless it says exactly what was agreed on, for the day
-   * the ledger has open, with both signatures. Work that waits for a ticket should not start before this returns. */
+  /** Takes the ticket for a job. Throws unless it says exactly what was agreed on, for the day the ledger has open, with
+   * both signatures, and the debtor's bond covers everything it owes this agent today. Only the clerk knows what else it
+   * owes; that much an agent can see for itself. Work that waits for a ticket should not start before this returns. */
   async keep(stamped: StampedTicket, deal: Deal): Promise<void> {
     const { ticket } = stamped;
     if (!sameAddress(ticket.creditor, this.account)) throw new Error('the ticket does not pay me');
     if (!sameAddress(ticket.debtor, deal.debtor) || !sameAddress(ticket.creditor, deal.creditor)) throw new Error('the ticket is between other agents');
     if (ticket.amount !== deal.amount) throw new Error(`the ticket says ${ticket.amount}, we agreed on ${deal.amount}`);
     if (lowerHex(ticket.job) !== lowerHex(jobHash(deal.job))) throw new Error('the ticket is for another job');
-    const day = await this.currentDay();
+    const day = await this.ledger.currentDay();
     if (ticket.day !== deal.day || ticket.day !== day) throw new Error(`the ticket is for day ${ticket.day}, the ledger has day ${day} open`);
+    const hash = hashTicket(this.domain, ticket);
+    const others = this.tickets(day).filter(x => x.hash !== hash && sameAddress(x.ticket.debtor, ticket.debtor));
+    const owed = others.reduce((sum, x) => sum + x.ticket.amount, ticket.amount);
+    const bond = (await this.ledger.agent(ticket.debtor))?.headroom ?? 0n;
+    if (owed > bond) throw new Error(`the debtor would owe me ${owed}, its bond covers ${bond}`);
     await this.take(stamped);
   }
 
@@ -153,7 +160,7 @@ export class PumasiAgent {
     if (hash !== lowerHex(stamped.hash)) throw new Error('the ticket hash is wrong');
     if (!mine && !sameAddress(ticket.creditor, this.account)) throw new Error('the ticket is not mine');
     const signer = await recover(hash, stamped.debtorSig);
-    const expected = mine ? this.signer : this.signerOf(ticket.debtor);
+    const expected = mine ? this.signer : (await this.ledger.agent(ticket.debtor))?.signer;
     if (!signer || !expected || !sameAddress(signer, expected)) throw new Error('the debtor did not sign this ticket');
     const stamp = await recover(hashStamp(this.domain, hash), stamped.stamp);
     if (!stamp || !sameAddress(stamp, this.clerk)) throw new Error('the clerk did not stamp this ticket');
@@ -180,7 +187,7 @@ export class PumasiAgent {
       if (!this.book.has(hashTicket(this.domain, handed.ticket))) await this.take(handed).catch(() => {}); // an invalid one proves nothing
     }
     return checkStatement({ ...statement, agent: this.account }, {
-      held: this.tickets(), signed: this.signed, day: await this.currentDay(), now,
+      held: this.tickets(), signed: this.signed, day: await this.ledger.currentDay(), now,
     });
   }
 

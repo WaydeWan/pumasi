@@ -9,6 +9,7 @@ import { PumasiAgent, Refusal, TicketRejected, type Deal } from '../src/agent/ag
 import {
   CENT, Clerk, MAX_BYTES, MAX_PER_DEBTOR, draftOf, roundOfTickets, shownFor, worstBytes, type Draft, type Party, type Round,
 } from '../src/clerk/clerk.ts';
+import { jobHash } from '../src/core/canonical.ts';
 import { hashLine, hashPlan, hashRefusal, hashStamp, hashTicket, recover, signHash } from '../src/core/eip712.ts';
 import { TicketTree, rootOf, rowOf } from '../src/core/merkle.ts';
 import { netAll, settlementPlan } from '../src/core/netting.ts';
@@ -39,13 +40,11 @@ describe('a market on a local chain', { skip }, () => {
 
   /** Same contracts, fresh clerk and agents (their books are empty again). */
   async function openAgain(old: Market): Promise<Market> {
-    const signers = new Map(old.members.map(m => [m.account as string, m.agent.signer]));
-    const members = old.members.map((m, i) => ({ ...m, agent: newAgent(old, i, signers) }));
+    const members = old.members.map((m, i) => ({ ...m, agent: newAgent(old, i) }));
     return { ...old, clerk: await newClerk(old), members, memberOf: a => members.find(m => m.account === a.toLowerCase())! };
   }
-  const newAgent = (old: Market, i: number, signers: Map<string, Hex>) => new PumasiAgent({
-    account: old.members[i].account, signerKey: demoKey(`agent ${i}`), domain: old.domain, clerk: old.clerkWallet.address,
-    signerOf: a => signers.get(a.toLowerCase()), currentDay: old.ledger.currentDay,
+  const newAgent = (old: Market, i: number) => new PumasiAgent({
+    account: old.members[i].account, signerKey: demoKey(`agent ${i}`), domain: old.domain, clerk: old.clerkWallet.address, ledger: old.ledger,
   });
   const newClerk = async (old: Market) => new Clerk({
     domain: old.domain, key: demoKey('clerk'), day: await old.ledger.currentDay(), ledger: old.ledger,
@@ -236,6 +235,21 @@ describe('a market on a local chain', { skip }, () => {
     assert.equal(b.agent.net(1n), usd('1'));
   });
 
+  test('a provider does not take the clerk’s word for the bond: it looks at the ledger itself', async () => {
+    const [a, b] = market.members;
+    const stamp = async (change: Partial<SignedTicket['ticket']>): Promise<StampedTicket> => {
+      const signed = await anyTicket({ job: jobHash(1), ...change });
+      return { ...signed, stamp: await signHash(demoKey('clerk'), hashStamp(market.domain, signed.hash)) }; // a clerk that stamps anything
+    };
+    await assert.rejects(b.agent.keep(await stamp({ amount: usd('20.01') }), deal(0, 1, usd('20.01'))), /its bond covers 20000000/);
+    await b.agent.keep(await stamp({ amount: usd('12'), seq: 1n }), deal(0, 1, usd('12')));
+    await b.agent.keep(await stamp({ amount: usd('12'), seq: 1n }), deal(0, 1, usd('12'))); // the same one again
+    await assert.rejects(b.agent.keep(await stamp({ amount: usd('8.01'), seq: 2n }), deal(0, 1, usd('8.01'))), /would owe me 20010000/);
+    await b.agent.keep(await stamp({ amount: usd('8'), seq: 2n }), deal(0, 1, usd('8')));
+    await market.ledger.send(a.wallet, 'requestLeave', [usd('5')]);
+    await assert.rejects(b.agent.keep(await stamp({ amount: usd('0.01'), seq: 3n }), deal(0, 1, usd('0.01'))), /its bond covers 15000000/);
+  });
+
   test('a ticket for a day that is not open is worth nothing, and an agent neither orders nor keeps one', async () => {
     const [a, b] = market.members;
     await assert.rejects(a.agent.hire(order(1, usd('1'), 1, 7n), s => market.clerk.stamp(s)), /day 1 open/);
@@ -251,7 +265,7 @@ describe('a market on a local chain', { skip }, () => {
     const now = await chainNow(chain);
     const given = {
       PumasiAgent, account: me.account, signerKey: demoKey('agent 0'), domain: market.domain, clerkAddress: market.clerkWallet.address,
-      signerOf: () => undefined, ledger: market.ledger, creditor: other.account, job: { terms: 'two lines', result: 'done' },
+      ledger: market.ledger, creditor: other.account, job: { terms: 'two lines', result: 'done' },
       clerk: market.clerk, provider: other.agent, payBy: now + 86_400n, now,
     };
     const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<Hex>;

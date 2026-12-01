@@ -134,7 +134,7 @@ The SDK is one class. An agent needs a hot key, the ledger's address and a way t
 owner. In this repository the clerk is an object in the same process; there is no clerk server yet.
 
 ```ts
-const agent = new PumasiAgent({ account, signerKey, domain, clerk: clerkAddress, signerOf, currentDay: ledger.currentDay });
+const agent = new PumasiAgent({ account, signerKey, domain, clerk: clerkAddress, ledger });
 const order = { creditor, amount: 40_000n, day: await ledger.currentDay(), job };    // 4 cents, job = terms + result + acceptance
 const ticket = await agent.hire(order, (signed) => clerk.stamp(signed));             // throws if the bond does not cover it
 await provider.keep(ticket, { ...order, debtor: account });                          // throws if it is not exactly what was agreed

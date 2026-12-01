@@ -1,4 +1,4 @@
-import { TicketRejected } from '../agent/agent.ts';
+import { TicketRejected, type LedgerView } from '../agent/agent.ts';
 import { compact, hashLine, hashRefusal, hashStamp, hashTicket, recover, signHash } from '../core/eip712.ts';
 import { rowOf, TicketTree } from '../core/merkle.ts';
 import { netAll, settlementPlan, summarize, type DaySummary, type Nets } from '../core/netting.ts';
@@ -13,10 +13,8 @@ export type RejectCode =
   | 'wrong-day' | 'day-closed' | 'day-full' | 'too-many' | 'unknown-agent' | 'own-ticket' | 'bad-amount' | 'bad-hash'
   | 'bad-signature' | 'bad-seq' | 'no-headroom';
 
-/** What the clerk reads from the ledger. `headroom` is the bond without the part that is locked or leaving. */
-export type LedgerView = {
-  currentDay: () => Promise<bigint>;
-  agent: (account: Address) => Promise<{ signer: Address; headroom: bigint } | undefined>;
+/** What the clerk reads from the ledger. */
+export type ClerkView = LedgerView & {
   /** Hashes of the tickets that a committed round counts, or undefined if they cannot be found. */
   counted: (day: bigint) => Promise<Hex[] | undefined>;
   /** What has been paid from bonds for a ticket that was not counted. */
@@ -56,7 +54,7 @@ export class Clerk {
   day: bigint;
   private readonly domain: Domain;
   private readonly key: Hex;
-  private readonly ledger: LedgerView;
+  private readonly ledger: ClerkView;
   private readonly tickets = new Map<bigint, Map<Hex, StampedTicket>>();
   private readonly seqs = new Map<string, bigint>();
   /** Stamped tickets that a round somebody else committed left out: they can be claimed from their debtors' bonds. */
@@ -64,7 +62,7 @@ export class Clerk {
   private closed = false;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(options: { domain: Domain; key: Hex; day: bigint; ledger: LedgerView }) {
+  constructor(options: { domain: Domain; key: Hex; day: bigint; ledger: ClerkView }) {
     this.domain = options.domain;
     this.key = options.key;
     this.day = options.day;

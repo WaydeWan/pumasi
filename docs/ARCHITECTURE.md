@@ -33,7 +33,7 @@ ticket included. Headroom is the bond, minus what is locked for open bills, minu
 not count: until the round is on the ledger nobody knows which tickets will cancel. Tickets are processed one after another, so two
 tickets cannot use the same headroom, and the same ticket again gets the same stamp. A refusal is signed too (`Refusal`), and it uses the
 ticket's number up. Agents work only for stamped tickets, and a provider keeps one only if it says exactly what was agreed, for the day the
-ledger has open.
+ledger has open, and the debtor's headroom on the ledger covers everything that debtor owes it.
 
 Amounts are whole cents, so nets are whole cents and HSP never sees fractions.
 

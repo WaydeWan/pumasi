@@ -70,6 +70,9 @@ of the request has been closed for three days. An old key stays valid for ticket
 keys can neither void a debt nor spoil a commit that is on its way. The headroom shrinks at once.
 `testADayThatTheClerkNeverClosesIsClosedByTheCreditor`, `testAChangeOfKeysCannotSpoilACommitThatIsOnItsWay`
 
+**Clerk stamps for a debtor without a bond.** A provider reads the debtor's headroom from the ledger before it takes the ticket.
+`a provider does not take the clerk’s word for the bond: it looks at the ledger itself`
+
 **Lost answers.** A signed ticket is a debt as soon as it is stamped. One whose answer got lost keeps its number and is sent again before
 the next one; only a refusal signed by the clerk ends it. At the end of the day the statement brings every stamped ticket along.
 `a lost answer: the number stays taken, and the same ticket is sent again before the next one`
@@ -120,7 +123,9 @@ a day that the clerk left open is no longer a vote of the bonds.
 ## What is not covered
 
 - **A clerk that stamps too much.** Stamps beyond the bonds, together with a dishonest debtor, cost a creditor what exceeds the debtor's
-  bond. Worst case: the work of one day. Clear more often, or work only for debtors whose bond is worth much more than the job.
+  bond. A provider looks at the ledger itself and takes no more tickets of a debtor than its bond covers, but only the clerk knows what
+  that debtor owes to others. Worst case: the work of one day. Clear more often, or work only for debtors whose bond is worth much more
+  than the job.
 - **The clerk's bond is for its mistakes, not for malice.** A dishonest clerk can stamp a made-up ticket between two accounts of its own and
   claim its bond with it before its victims do, and if it never commits, its bond is not reached at all. Against a dishonest clerk only the
   debtors' bonds count.
