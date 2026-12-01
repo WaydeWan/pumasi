@@ -6,6 +6,8 @@ paid, once, through HSP.**
 [한국어](README.ko.md) · [中文](README.zh-CN.md) · [How it works](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) ·
 [HSP field by field](docs/HSP.md) · [Numbers](docs/RESEARCH.md)
 
+**[Demo video (4:18)](https://youtu.be/4KkgSPX6z0U)** · **[The page, with a recorded run](https://waydewan.github.io/pumasi/)**
+
 **Open it without installing anything:** [waydewan.github.io/pumasi](https://waydewan.github.io/pumasi/) plays back a recorded run of this
 demo, with the same page and the same buttons. It is a recording of a local chain; nothing there is live.
 

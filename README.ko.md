@@ -5,6 +5,8 @@
 [English](README.md) · [中文](README.zh-CN.md) · [구조](docs/ARCHITECTURE.md) · [보안](docs/SECURITY.md) · [HSP 항목별 설명](docs/HSP.md) ·
 [수치](docs/RESEARCH.md)
 
+**[데모 영상 (4:18)](https://youtu.be/4KkgSPX6z0U)** · **[녹화된 실행을 보는 페이지](https://waydewan.github.io/pumasi/)**
+
 **설치 없이 열어 보기:** [waydewan.github.io/pumasi](https://waydewan.github.io/pumasi/) 에서 이 데모를 녹화한 실행을 같은 화면, 같은 버튼으로 볼 수
 있습니다. 로컬 체인의 녹화이며 실시간이 아닙니다.
 

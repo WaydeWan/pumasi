@@ -5,6 +5,8 @@
 [English](README.md) · [한국어](README.ko.md) · [工作原理](docs/ARCHITECTURE.md) · [安全](docs/SECURITY.md) · [HSP 逐字段说明](docs/HSP.md) ·
 [数据](docs/RESEARCH.md)
 
+**[演示视频（4:18）](https://youtu.be/4KkgSPX6z0U)** · **[可以点的页面（录制回放）](https://waydewan.github.io/pumasi/)**
+
 **不用安装就能打开：** [waydewan.github.io/pumasi](https://waydewan.github.io/pumasi/) 回放这个演示的一次录制，页面和按钮都一样。那是本地链上的录制，
 没有实时内容。
 
