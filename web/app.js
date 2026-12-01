@@ -125,7 +125,7 @@ function jobRow(job) {
   const kind = job.live ? (job.live.by === 'model' ? t('liveBy', { model: S.model ?? '' }) : t('liveRules')) : t('simulated');
   li.innerHTML = `<div class="row"><span class="who">${t('hired', { hirer: esc(name(job.hirer)), provider: esc(name(job.provider)) })}</span>
     <span class="kind">${t(job.kind)}</span><b>${job.cents}¢</b>
-    <span class="mark">${job.rejected ? t('notStamped', { code: esc(job.rejected) }) : `✓ ${t('stamped')}`}</span><em>${esc(kind)}</em></div>`;
+    <span class="mark">${job.rejected === 'not-accepted' ? t('notAccepted') : job.rejected ? t('notStamped', { code: esc(job.rejected) }) : `✓ ${t('stamped')}`}</span><em>${esc(kind)}</em></div>`;
   if (job.live) {
     const l = job.live;
     const talk = document.createElement('dl');

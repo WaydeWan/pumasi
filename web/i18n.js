@@ -43,6 +43,7 @@ const TEXT = {
   hired: ['{hirer} hired {provider}', '{hirer} → {provider}에게 부탁', '{hirer} 请了 {provider}'],
   stamped: ['signed and stamped', '서명하고 도장 받음', '已签名、已盖章'],
   notStamped: ['no stamp: {code}', '도장 없음: {code}', '未盖章：{code}'],
+  notAccepted: ['work not accepted, no ticket', '결과를 받아들이지 않음, 쪽지 없음', '验收未通过，没有票'],
   simulated: ['simulated job', '시뮬레이션', '模拟任务'],
   live: ['real job', '실제 작업', '真实任务'],
   liveBy: ['real job, done by {model}', '실제 작업, {model}', '真实任务，由 {model} 完成'],

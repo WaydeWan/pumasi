@@ -143,7 +143,17 @@ export class Village extends EventEmitter {
 
   private async liveJob(job: (typeof LIVE_JOBS)[number]) {
     const result = await doLiveJob(job, this.llm);
-    if (!result.accepted || this.phase !== 'open') return;
+    if (this.phase !== 'open') return;
+    if (!result.accepted) {
+      // The hirer is not satisfied: no ticket, nothing is owed.
+      const view: JobView = {
+        n: this.jobs.length + 1, hirer: result.hirer, provider: result.provider, kind: result.kind, cents: result.cents, live: result,
+        rejected: 'not-accepted',
+      };
+      this.jobs.push(view);
+      this.tell('job', { ...view, nets: this.nets() });
+      return;
+    }
     await this.work(result.hirer, result.provider, result.kind, result.cents, {
       kind: 'live', service: result.kind, hirer: result.hirer, provider: result.provider, price_cents: result.cents,
       brief: result.brief, terms: result.terms, output: result.output, check: result.check, by: result.by, day: this.day,

@@ -732,6 +732,38 @@ contract PumasiLedgerTest is Base {
         assertEq(usdc.balanceOf(box), 0, "empty");
     }
 
+    function testABoxIsUsedForOneDebtorAndDayOnly() public {
+        _commitDay1();
+        address box = ledger.payBox(1, accounts[0]);
+        assertTrue(box != ledger.payBox(2, accounts[0]), "another day, another box");
+        assertTrue(box != ledger.payBox(1, accounts[1]), "another debtor, another box");
+        assertEq(box.code.length, 0, "nothing there before the money is fetched");
+        vm.prank(accounts[0]);
+        usdc.transfer(box, 2 * USD);
+        ledger.collect(1, accounts[0]);
+        assertEq(box.code.length, 45, "a minimal clone");
+    }
+
+    function testTheBoxImplementationHoldsNothingForAnybody() public {
+        PayBox box = PayBox(ledger.boxImplementation());
+        usdc.mint(address(box), 5);
+        vm.prank(accounts[0]);
+        vm.expectRevert(PayBox.NotLedger.selector);
+        box.pull(address(usdc));
+    }
+
+    function testAnAmountThatDoesNotFitFails() public {
+        bytes32 root = plant(_tickets());
+        uint64 by = payBySoon();
+        PumasiLedger.Pay[] memory plan = new PumasiLedger.Pay[](1);
+        plan[0] = pay(0, 3, uint128(type(uint96).max) + 1);
+        int128[] memory nets = new int128[](4);
+        nets[0] = -int128(plan[0].amount);
+        nets[3] = int128(plan[0].amount);
+        PumasiLedger.Party[] memory p = parties(nets, root, 4, by, plan);
+        _rejected(abi.encodeWithSelector(PumasiLedger.BadPlan.selector), root, 4, by, p, plan);
+    }
+
     function testAnOpenBoxCannotBeSwept() public {
         _commitDay1();
         vm.expectRevert(PumasiLedger.NotOpen.selector);

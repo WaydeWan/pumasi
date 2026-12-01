@@ -113,8 +113,8 @@ button:disabled { cursor: default; opacity: .6; }
 .how span { color: var(--ink-2); font-size: 14.5px; }
 .real { margin: 10px 0 14px; border: 1.5px solid var(--seal); border-radius: 5px; background: #fffdf6; padding: 2px 14px 4px; }
 .real:empty { display: none; }
-.real .job { border-bottom: 1px solid var(--line); border-left: 0; background: none; padding: 8px 0; margin: 0; }
-.real .job:last-child { border-bottom: 0; }
+.real .job.live { border-bottom: 1px solid var(--line); border-left: 0; background: none; padding: 8px 0; margin: 0; }
+.real .job.live:last-child { border-bottom: 0; }
 .real .row { cursor: pointer; }
 .real .job dl { display: none; }
 .real .job.open dl { display: grid; }
@@ -273,7 +273,7 @@ dialog header button { padding: 7px 15px; }
   .brand i { font-size: 16px; }
   .langs button { padding: 3px 8px; font-size: 12px; }
   .stall { width: 74px; padding: 17px 2px 4px; }
-  .stall::before { inset: 13px 6px 0; }
+  .stall::before { inset: 18px 6px 0; }
   .roof { height: 21px; }
   .sign { font-size: 12.5px; margin-top: 3px; }
   .name, .does { display: none; }

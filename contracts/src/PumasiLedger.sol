@@ -8,6 +8,7 @@ interface IERC20 {
 /// @title PayBox
 /// @notice The payment address of one debtor's bill for one market day. HSP pays this address, and only
 ///         the ledger can empty it. The chain itself then sees the payment, so no payee can deny it.
+/// @dev Boxes are minimal clones of one instance, made by the ledger when there is something to fetch.
 contract PayBox {
     address private immutable ledger = msg.sender;
 
@@ -106,16 +107,16 @@ contract PumasiLedger {
 
     struct Transfer {
         address from;
+        uint96 amount;
         address to;
-        uint128 amount;
         Status status;
         bool referenced;
     }
 
     /// @dev All of one debtor's transfers of a day. The debtor pays them with one payment into its pay box.
     struct Bill {
-        uint128 total;
-        uint128 open;
+        uint96 total;
+        uint96 open;
         uint32 start; // index of its first transfer
         uint32 count;
     }
@@ -145,6 +146,7 @@ contract PumasiLedger {
     // ------------------------------------------------------------------ storage
     address public immutable token;
     address public immutable clerk;
+    address public immutable boxImplementation;
 
     uint64 public currentDay = 1;
     uint64 public dayOpenedAt;
@@ -216,6 +218,7 @@ contract PumasiLedger {
     error AlreadyClaimed();
     error NotSuspended();
     error TokenFailed();
+    error BadBox();
 
     modifier nonReentrant() {
         if (_entered != 1) revert Reentered();
@@ -228,6 +231,7 @@ contract PumasiLedger {
         if (token_.code.length == 0 || clerk_ == address(0)) revert BadAmount();
         token = token_;
         clerk = clerk_;
+        boxImplementation = address(new PayBox());
         dayOpenedAt = uint64(block.timestamp);
     }
 
@@ -428,7 +432,7 @@ contract PumasiLedger {
         int256[] memory sums = new int256[](parties.length);
         for (uint256 i; i < plan.length; ++i) {
             Pay calldata p = plan[i];
-            if (p.amount == 0 || p.from == p.to) revert BadPlan();
+            if (p.amount == 0 || p.amount > type(uint96).max || p.from == p.to) revert BadPlan();
             if (i != 0 && (p.from < plan[i - 1].from || (p.from == plan[i - 1].from && p.to <= plan[i - 1].to))) {
                 revert NotSorted();
             }
@@ -439,13 +443,15 @@ contract PumasiLedger {
             sums[from] -= int256(uint256(p.amount));
             sums[to] += int256(uint256(p.amount));
             total += p.amount;
-            _transfers[day].push(Transfer(p.from, p.to, p.amount, Status.Open, false));
-            emit TransferOpened(day, uint32(i), p.from, p.to, p.amount);
-            Bill storage b = bills[day][p.from];
+            uint96 amount = uint96(p.amount);
+            _transfers[day].push(Transfer(p.from, amount, p.to, Status.Open, false));
+            emit TransferOpened(day, uint32(i), p.from, p.to, amount);
+            Bill memory b = bills[day][p.from];
             if (b.count == 0) b.start = uint32(i);
             ++b.count;
-            b.total += p.amount;
-            b.open += p.amount;
+            b.total += amount;
+            b.open += amount;
+            bills[day][p.from] = b;
         }
         for (uint256 i; i < parties.length; ++i) {
             if (sums[i] != int256(parties[i].net)) revert BadNet(parties[i].agent);
@@ -603,17 +609,9 @@ contract PumasiLedger {
 
     /// @notice The address a debtor pays its whole bill of a day to, through HSP or any other way.
     function payBox(uint64 day, address debtor) public view returns (address) {
-        return address(
-            uint160(
-                uint256(
-                    keccak256(
-                        abi.encodePacked(
-                            bytes1(0xff), address(this), _salt(day, debtor), keccak256(type(PayBox).creationCode)
-                        )
-                    )
-                )
-            )
-        );
+        bytes32 hash =
+            keccak256(abi.encodePacked(bytes1(0xff), address(this), _salt(day, debtor), keccak256(_boxCode())));
+        return address(uint160(uint256(hash)));
     }
 
     function ticketHash(Ticket calldata t) public view returns (bytes32) {
@@ -717,12 +715,25 @@ contract PumasiLedger {
         return keccak256(abi.encode(day, debtor));
     }
 
+    /// @dev Creation code of a minimal clone (EIP-1167).
+    function _boxCode() private view returns (bytes memory) {
+        return abi.encodePacked(
+            hex"3d602d80600a3d3981f3363d3d373d3d3d363d73", boxImplementation, hex"5af43d82803e903d91602b57fd5bf3"
+        );
+    }
+
     function _pullBox(uint64 day, address debtor) private returns (uint256) {
         address box = payBox(day, debtor);
         if (box.code.length == 0) {
             // Nothing to fetch: do not deploy a box for it.
             if (IERC20(token).balanceOf(box) == 0) return 0;
-            new PayBox{salt: _salt(day, debtor)}();
+            bytes memory code = _boxCode();
+            bytes32 salt = _salt(day, debtor);
+            address made;
+            assembly {
+                made := create2(0, add(code, 0x20), mload(code), salt)
+            }
+            if (made != box) revert BadBox();
         }
         return PayBox(box).pull(token);
     }

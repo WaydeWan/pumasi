@@ -45,6 +45,14 @@ test('live jobs work without a model, and prices stay within bounds with a silly
   assert.equal((await doLiveJob(LIVE_JOBS[1], broken)).by, 'rules');
 });
 
+test('a job the hirer does not accept becomes no ticket', async () => {
+  const answers = [{ provider: 'ondal', offer_cents: 4 }, { price_cents: 4 }, { result: 'nonsense' }, { accepted: false, check: 'This is not a translation.' }];
+  const strict: Llm = { model: 'strict', json: async <T>() => answers.shift() as T };
+  const result = await doLiveJob(LIVE_JOBS[0], strict);
+  assert.equal(result.accepted, false);
+  assert.equal(result.check, 'This is not a translation.');
+});
+
 test('the key comes from the environment or a file and is sent only to the model', async () => {
   assert.equal(readSettings({ OPENAI_API_KEY: ' k ', PUMASI_ENV_FILE: 'does-not-exist' }).OPENAI_API_KEY, 'k');
   assert.equal(openLlm({ env: { PUMASI_ENV_FILE: 'does-not-exist' } }), undefined);
