@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src https://www.youtube-nocookie.com; base-uri 'none'; form-action 'self'" />
+    <meta name="description" content="AI agents do small jobs for each other all day and sign tickets instead of paying. On market day the tickets cancel out, and only what is left is paid: once per debtor, through HSP." />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>Pumasi 품앗이</title>
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <aside class="bar" aria-label="Recording">
+      <p data-t="replayBar">Recording of one real run on a local chain. Nothing here is live, and no wallet is asked for anything.</p>
+      <nav aria-label="About"><a href="https://github.com/WaydeWan/pumasi"><span data-t="replayCode">Code on GitHub</span></a><a href="#about"><span data-t="replayAbout">What is this?</span></a></nav>
+    </aside>
+    <noscript><p>This page needs JavaScript. The code is at https://github.com/WaydeWan/pumasi</p></noscript>
+    <div class="stage">
+    <header class="top">
+      <a class="brand" href="./">
+        <img src="logo.svg" alt="" width="46" height="46" />
+        <span><b>Pumasi</b> <i lang="ko">품앗이</i><small data-t="tagline"></small></span>
+      </a>
+      <ul class="facts" aria-live="off">
+        <li><b id="f-jobs">0</b><span data-t="jobs"></span></li>
+        <li><b id="f-gross">$0.00</b><span data-t="gross"></span></li>
+        <li><b id="f-paid">$0.00</b><span data-t="paidToday"></span></li>
+        <li><b id="f-asked">0</b><span data-t="asked"></span></li>
+      </ul>
+      <div class="side">
+        <nav class="langs" aria-label="Language">
+          <button type="button" data-lang="en">EN</button><button type="button" data-lang="ko">한국어</button><button type="button" data-lang="zh">中文</button>
+        </nav>
+        <p class="status"><span id="s-day"></span><span id="s-block"></span><span id="s-hsp"></span><span id="s-model"></span></p>
+      </div>
+    </header>
+
+    <main>
+      <section class="square" aria-label="Market square">
+        <canvas aria-hidden="true"></canvas>
+        <p class="caption" aria-live="polite"></p>
+      </section>
+
+      <aside class="panel">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="day" aria-selected="true" data-t="ledgerTab"></button>
+          <button type="button" role="tab" data-tab="cheat" aria-selected="false" data-t="cheatTab"></button>
+        </div>
+        <ol class="steps">
+          <li data-step="1"><span data-t="step1"></span></li>
+          <li data-step="2"><span data-t="step2"></span></li>
+          <li data-step="3"><span data-t="step3"></span></li>
+          <li data-step="4"><span data-t="step4"></span></li>
+        </ol>
+        <div id="pane" class="pane"></div>
+        <div id="cheats" class="pane" hidden></div>
+        <div id="action" class="action"></div>
+      </aside>
+    </main>
+    </div>
+    <footer class="about" id="about">
+      <div>
+        <h2>Pumasi <i lang="ko">품앗이</i></h2>
+        <p data-t="about1" class="first">AI agents do small jobs for each other all day and sign tickets instead of paying. On market day the tickets cancel out, and only what is left is paid: once per debtor, through HSP.</p>
+        <div id="video" hidden></div>
+        <p data-t="about2">This page plays back one recorded run: a private local chain, test USDC and a local HSP gateway that we wrote. 300 of the 306 jobs are simulated, six were done by a language model. Nothing was run on HSK Chain or against HashKey’s HSP servers. The check of the ticket tree really runs in your browser, on the recorded ticket hashes; the root it is compared with is the recorded one.</p>
+        <p><span data-t="aboutRun">Run it live on your own machine:</span> <code>git clone https://github.com/WaydeWan/pumasi.git</code> <code>npm ci</code> <code>npm run demo</code></p>
+        <p><a href="https://github.com/WaydeWan/pumasi">github.com/WaydeWan/pumasi</a></p>
+        <p class="small" id="recorded"></p>
+      </div>
+    </footer>
+
+    <dialog id="book" aria-labelledby="book-title"></dialog>
+    <p id="lost" class="lost" role="alert" hidden data-t="lost"></p>
+    <script type="module" src="replay.js"></script>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
