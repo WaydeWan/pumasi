@@ -161,7 +161,8 @@ button:disabled { cursor: default; opacity: .6; }
 .paybtn { background: var(--ink); color: var(--paper-2); border: 0; border-radius: 4px; padding: 7px 13px; font-weight: 600; white-space: nowrap; }
 .paybtn:hover { background: var(--seal); }
 .more { width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 4px; background: none; font: 700 16px/1 var(--sans); }
-.outs { font-size: 13.5px; color: var(--ink-2); margin-top: 4px; }
+.outs, .order { font-size: 13.5px; color: var(--ink-2); margin-top: 4px; }
+.order { font-size: 12.5px; }
 
 .card { margin-top: 12px; padding: 14px 16px; background: #fffdf6; border: 2px solid var(--seal); border-radius: 5px; box-shadow: 0 10px 24px -14px rgba(176, 48, 38, .7); animation: drop .3s ease-out; }
 .card h4 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 18px; color: var(--seal); }

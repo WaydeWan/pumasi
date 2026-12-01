@@ -106,7 +106,7 @@ export class Player {
       return { ...book, tickets: book.tickets.filter((t) => played.has(t.hash)) };
     }
     const book = copy(close.books[id]);
-    book.statement.leaves = [...close.leaves];
+    Object.assign(book.statement, copy({ table: close.table, plan: close.plan }));
     if (!this.round) delete book.onChain; // signed, but not on the ledger yet
     return book;
   }
