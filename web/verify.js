@@ -62,7 +62,7 @@ export function keccak256(bytes) {
 }
 
 const toBytes = (hex) => Uint8Array.from(hex.slice(2).match(/../g) ?? [], (x) => parseInt(x, 16));
-const toHex = (bytes) => '0x' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const toHex = (bytes) => '0x' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 const ZERO = '0x' + '00'.repeat(32);
 
 export function pair(a, b) {

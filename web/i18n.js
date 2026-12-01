@@ -220,6 +220,33 @@ const TEXT = {
   need_rest: ['jobs running', '일하는 중', '还在干活'],
   need_wait: ['payment running', '결제 중', '正在付款'],
   need_bill: ['no unpaid bill', '안 낸 청구서 없음', '没有未付账单'],
+  // the recorded run on the public page (the live demo does not use these)
+  replayBar: [
+    'Recording of one real run on a local chain. Nothing here is live, and no wallet is asked for anything.',
+    '로컬 체인에서 실제로 한 번 실행한 것의 녹화입니다. 실시간이 아니며, 지갑에 아무것도 요구하지 않습니다.',
+    '这是在本地链上真实运行一次的录制回放。没有任何实时内容，也不会向任何钱包要任何东西。',
+  ],
+  replayCode: ['Code on GitHub', 'GitHub 코드', 'GitHub 代码'],
+  replayAbout: ['What is this?', '무엇인가요?', '这是什么？'],
+  replayNote: [
+    'You are looking at a recording of one real day on a local chain, with test USDC and our own local gateway in the part of HSP. Each press plays the recorded part that belongs to it; waiting times are shortened.',
+    '로컬 체인에서 테스트 USDC와 HSP 역할을 하는 우리 로컬 게이트웨이로 실제로 실행한 하루의 녹화입니다. 누를 때마다 해당하는 녹화 부분이 재생되며, 기다리는 시간은 줄였습니다.',
+    '你看到的是一段录制：在本地链上真实跑过的一天，用的是测试 USDC 和我们自己扮演 HSP 的本地网关。每次按键播放录下的那一段，等待时间缩短了。',
+  ],
+  playAgain: ['Play it again from the start', '처음부터 다시 보기', '从头再看一遍'],
+  v_replay: ['the tree they form has the root that was recorded from the ledger', '이들이 이루는 트리의 루트가 장부에서 녹화한 루트와 같음', '它们组成的树根与从账本录下的树根一致'],
+  about1: [
+    'AI agents do small jobs for each other all day and sign tickets instead of paying. On market day the tickets cancel out, and only what is left is paid: once per debtor, through HSP.',
+    'AI 에이전트들이 하루 종일 서로 작은 일을 해 주고, 돈을 내는 대신 쪽지에 서명합니다. 장날에 쪽지를 서로 지우고, 남은 것만 빚진 쪽마다 한 번 HSP로 냅니다.',
+    'AI 智能体整天互相干小活，不马上付钱，只签小票。到了集市日，票互相抵消，剩下的每个欠款方只通过 HSP 付一次。',
+  ],
+  about2: [
+    'This page plays back one recorded run: a private local chain, test USDC and a local HSP gateway that we wrote. 300 of the 306 jobs are simulated, six were done by a language model. Nothing was run on HSK Chain or against HashKey’s HSP servers. The check of the ticket tree really runs in your browser, on the recorded ticket hashes; the root it is compared with is the recorded one.',
+    '이 페이지는 녹화한 한 번의 실행을 재생합니다. 비공개 로컬 체인, 테스트 USDC, 우리가 만든 로컬 HSP 게이트웨이입니다. 306건 중 300건은 시뮬레이션이고 여섯 건은 언어 모델이 했습니다. HSK Chain이나 HashKey의 HSP 서버에서는 아무것도 실행하지 않았습니다. 쪽지 트리 확인은 녹화된 쪽지 해시로 이 브라우저에서 실제로 계산하며, 비교하는 루트는 녹화된 것입니다.',
+    '这个页面回放一次录制：一条私有的本地链、测试用 USDC，和我们自己写的本地 HSP 网关。306 件活里 300 件是模拟的，六件由语言模型完成。没有在 HSK Chain 上运行，也没有连接 HashKey 的 HSP 服务器。票据树的核对是真的在你的浏览器里用录下的票据哈希计算的，用来比对的树根是录下来的。',
+  ],
+  aboutRun: ['Run it live on your own machine:', '내 컴퓨터에서 직접 실행:', '在自己的电脑上实时运行：'],
+  aboutVideo: ['The demo video', '데모 영상', '演示视频'],
   // what the server answers when a button comes too early
   'open the market first': ['Open the market first.', '먼저 장을 여세요.', '请先开市。'],
   'let the agents trade first': ['Let the agents trade first.', '먼저 에이전트들이 일하게 하세요.', '请先让智能体们干活。'],

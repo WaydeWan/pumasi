@@ -24,7 +24,8 @@ body {
   background: var(--fibre), var(--paper); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased;
 }
 button { font: inherit; color: inherit; cursor: pointer; }
-button:focus-visible, summary:focus-visible { outline: 3px solid var(--indigo); outline-offset: 2px; }
+button:focus-visible, summary:focus-visible, a:focus-visible, .card:focus-visible { outline: 3px solid var(--indigo); outline-offset: 2px; }
+.card:focus:not(:focus-visible) { outline: none; }
 code { font-family: var(--mono); font-size: .84em; }
 i[lang="ko"] { font-style: normal; }
 h1, h2, h3, h4 { font-family: var(--serif); font-weight: 700; line-height: 1.22; margin: 0; text-wrap: balance; }

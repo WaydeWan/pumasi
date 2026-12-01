@@ -16,6 +16,7 @@ const cheatResults = new Map();
 let trying = null;
 let bookOf = null;
 let booksSeen = null;
+let typed = null; // where a keyboard user pressed last
 
 // ------------------------------------------------------------------ small helpers
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -27,6 +28,14 @@ const agent = (id) => S.agents.find((a) => a.id === id);
 const name = (id) => agent(id)?.en ?? id;
 const both = (id) => (agent(id) ? `${agent(id).en} <i lang="ko">${agent(id).ko}</i>` : esc(id));
 const stamped = () => S.jobs.filter((j) => !j.rejected);
+const gently = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+
+/** A part of the page that is drawn again loses the keyboard focus. It goes back to the same place. */
+function refocus() {
+  if (!typed || (document.activeElement && document.activeElement !== document.body)) return;
+  const place = $(typed);
+  (place?.querySelector('.card') ?? place?.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
+}
 
 async function call(path, body) {
   const answer = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
@@ -89,7 +98,7 @@ function renderPane() {
   if (S.phase === 'idle') {
     pane.innerHTML = `<div class="intro"><h1>${t('introTitle')}</h1><p>${t('introBody')}</p>
       <ol class="how">${[1, 2, 3].map((n) => `<li>${HOW[n - 1]}<div><b>${t(`how${n}`)}</b><span>${t(`how${n}b`)}</span></div></li>`).join('')}</ol>
-      ${S.hsp.local ? `<p class="note">${t('localNote')}</p>` : ''}</div>`;
+      ${S.replay ? `<p class="note">${t('replayNote')}</p>` : S.hsp.local ? `<p class="note">${t('localNote')}</p>` : ''}</div>`;
   } else if (S.phase === 'open') {
     pane.innerHTML = `<h2>${t('feed')}</h2><ol class="real"></ol><ol class="feed"></ol>`;
     const feed = $('.feed', pane);
@@ -200,6 +209,7 @@ function card(bill) {
   const c = bill.card;
   const box = document.createElement('div');
   box.className = 'card';
+  box.tabIndex = -1;
   box.innerHTML = `<h4>${c.step === 'sign' ? t('cardSign') : t('cardSubmit')}<small>${t('ownerOf', { name: esc(name(bill.debtor)) })}</small></h4>
     <dl><dt>${t('amount')}</dt><dd class="amount">${usd(c.amountUsd)} <small>USDC · ${Number(c.tokenTotalRaw).toLocaleString('en')} ${t('rawUnits')}</small></dd>
       <dt>${t('recipient')}</dt><dd><code>${esc(c.payTo)}</code><small>${t('recipientNote', { names: bill.payouts.map((p) => esc(name(p.to))).join(', ') })}</small></dd>
@@ -266,7 +276,7 @@ function renderAction() {
   if (S.phase === 'idle') button(t('open'), () => call('/api/day/open'));
   else if (S.phase === 'open' && S.busy) button(t('opening'), () => {}, 'plain'), ($('button', box).disabled = true);
   else if (S.phase === 'open') button(`<i lang="ko">장날</i> ${t('clear')}`, () => call('/api/day/close'));
-  else if (S.phase === 'cleared' && !clearing) button(t('openNext'), () => call('/api/day/open'));
+  else if (S.phase === 'cleared' && !clearing) button(t(S.replay ? 'playAgain' : 'openNext'), () => call('/api/day/open'));
 }
 
 function alertLine(error) {
@@ -283,7 +293,7 @@ const whyNot = (kind) => {
   if (S.bills.some((b) => !['open', 'paid', 'failed'].includes(b.status))) return 'need_wait';
   if (kind === 'default') return S.phase === 'committed' && S.bills.some((b) => b.status !== 'paid') ? '' : 'need_bill';
   if (S.phase !== 'open' || !S.jobs.some((j) => !j.rejected)) return 'need_open';
-  return kind === 'overissue' && S.busy ? 'need_rest' : '';
+  return S.busy && (S.replay || kind === 'overissue') ? 'need_rest' : '';
 };
 
 let cheatsDrawn = '';
@@ -320,7 +330,8 @@ async function tryCheat(kind) {
   try { cheatResults.set(kind, await call('/api/cheat', { kind })); } catch (error) { cheatResults.set(kind, { error: error.message }); }
   trying = null;
   renderCheats(kind);
-  $(`[data-cheat="${kind}"]`)?.closest('li').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  $(`[data-cheat="${kind}"]`)?.closest('li').scrollIntoView({ block: 'nearest', behavior: gently });
+  refocus();
 }
 
 // ------------------------------------------------------------------ an agent's book
@@ -354,7 +365,7 @@ function renderBook() {
     <div class="columns"><section><h3>${t('earned')} <b class="pos">+${cents(sum(work))}</b></h3><ol>${rows(work, 'debtor')}</ol></section>
       <section><h3>${t('spent')} <b class="neg">−${cents(sum(hired))}</b></h3><ol>${rows(hired, 'creditor')}</ol></section></div>
     <section class="proof"><h3>${t('verify')}</h3>${check ? `<ul>${line(check.sorted, t('v_sorted', { n: check.count }))}
-      ${line(check.root, check.onLedger ? t(book.onChain.viaServer ? 'v_server' : 'v_root') : t('v_wait'))}
+      ${line(check.root, check.onLedger ? t(S.replay ? 'v_replay' : book.onChain.viaServer ? 'v_server' : 'v_root') : t('v_wait'))}
       ${line(check.proofs === book.tickets.length, t('v_proofs', { n: check.proofs }))}
       ${line(check.netOk, t('v_net', { net: plusMinus(check.net) }))}</ul>` : `<p>${t('verifyLater')}</p>`}</section></form>`;
 }
@@ -369,6 +380,7 @@ function renderAll() {
   renderCheats();
   renderAction();
   if ($('#book').open) renderBook();
+  refocus();
 }
 
 function setTab(next) {
@@ -390,6 +402,8 @@ const on = {
       openBill = null;
       cheatResults.clear();
       map.reset();
+      map.load(S.jobs); // the first ones may already be in the state we fetched
+      map.setNets(S.nets);
     }
     if (phase === 'cleared' && S.round) {
       for (const bill of S.bills) if (bill.status === 'paid') map.settle(bill.debtor);
@@ -418,6 +432,7 @@ const on = {
     renderAction();
     renderStatus();
     renderCheats();
+    refocus();
   },
   line(line) {
     S.lines.push(line);
@@ -447,7 +462,8 @@ const on = {
     const row = $(`.bill[data-debtor="${bill.debtor}"]`);
     if (row) row.replaceWith(billRow(bill));
     const fresh = $(`.bill[data-debtor="${bill.debtor}"]`);
-    if (bill.status.startsWith('approve')) fresh?.querySelector('.card')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (bill.status.startsWith('approve')) fresh?.querySelector('.card')?.scrollIntoView({ block: 'nearest', behavior: gently });
+    refocus();
   },
   cheat() {},
 };
@@ -455,6 +471,9 @@ const on = {
 document.addEventListener('click', async (event) => {
   const el = event.target.closest('button');
   if (!el) return;
+  // A click without a pointer comes from the keyboard.
+  const where = el.closest('.bill') ? `.bill[data-debtor="${el.closest('.bill').dataset.debtor}"]` : el.dataset.cheat ? `.tricks li:has([data-cheat="${el.dataset.cheat}"])` : el.closest('#action') ? '#action' : null;
+  typed = event.detail === 0 ? where : null;
   if (el.dataset.lang) pickLang(el.dataset.lang);
   else if (el.dataset.tab) setTab(el.dataset.tab);
   else if (el.dataset.cheat) tryCheat(el.dataset.cheat);
@@ -465,6 +484,7 @@ document.addEventListener('click', async (event) => {
   } else if (el.dataset.more) {
     openBill = openBill === el.dataset.more ? null : el.dataset.more;
     renderBills();
+    refocus();
   } else if (el.dataset.answer) {
     // Only this card: other owners may have theirs open at the same time.
     const buttons = $$('button', el.closest('.card'));
