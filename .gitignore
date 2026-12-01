@@ -5,3 +5,4 @@ contracts/cache/
 *.log
 data/
 .DS_Store
+contracts/broadcast/

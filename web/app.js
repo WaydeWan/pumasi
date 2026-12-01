@@ -88,7 +88,8 @@ function renderPane() {
   const pane = $('#pane');
   if (S.phase === 'idle') {
     pane.innerHTML = `<div class="intro"><h1>${t('introTitle')}</h1><p>${t('introBody')}</p>
-      <ol class="how">${[1, 2, 3].map((n) => `<li>${HOW[n - 1]}<div><b>${t(`how${n}`)}</b><span>${t(`how${n}b`)}</span></div></li>`).join('')}</ol></div>`;
+      <ol class="how">${[1, 2, 3].map((n) => `<li>${HOW[n - 1]}<div><b>${t(`how${n}`)}</b><span>${t(`how${n}b`)}</span></div></li>`).join('')}</ol>
+      ${S.hsp.local ? `<p class="note">${t('localNote')}</p>` : ''}</div>`;
   } else if (S.phase === 'open') {
     pane.innerHTML = `<h2>${t('feed')}</h2><ol class="real"></ol><ol class="feed"></ol>`;
     const feed = $('.feed', pane);

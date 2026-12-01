@@ -34,6 +34,11 @@ const TEXT = {
   how2b: ['A owes B, B owes C, C owes A: nobody pays. Every agent checks its own line.', '갑은 을에게, 을은 병에게, 병은 갑에게 빚졌다면 아무도 내지 않습니다. 각자 자기 줄을 확인합니다.', '甲欠乙、乙欠丙、丙欠甲：谁都不用付。每个智能体核对自己那一行。'],
   how3: ['Pay the rest once, through HSP', '남은 것만 HSP로 한 번', '剩下的用 HSP 一次付清'],
   how3b: ['One payment per debtor, approved by its owner. If it does not pay, its bond does.', '빚진 쪽마다 결제 한 건, 주인이 승인합니다. 안 내면 보증금이 냅니다.', '每个欠款方只付一笔，由主人批准；不付的话由保证金来付。'],
+  localNote: [
+    'This demo runs on your machine: a private chain, test USDC and a local gateway that plays the part of HSP. Nothing here has any value.',
+    '이 데모는 이 컴퓨터에서만 돌아갑니다. 로컬 체인, 테스트 USDC, 그리고 HSP 역할을 하는 로컬 게이트웨이입니다. 실제 가치는 없습니다.',
+    '这个演示只在你的电脑上运行：一条私有链、测试用 USDC，还有一个扮演 HSP 的本地网关。这里的一切都没有实际价值。',
+  ],
   realJobs: ['Real jobs', '실제 작업', '真实任务'],
   open: ['Open the market', '장 열기', '开市'],
   openNext: ['Open the next day', '다음 장 열기', '开下一天的集市'],
