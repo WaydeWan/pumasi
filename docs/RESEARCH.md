@@ -39,7 +39,7 @@ order fields one by one; those are not counted here, which favours per-job payme
 
 ## Money
 
-| Way of working (20 agents) | Worth of work | Moved, netted per pair | Moved, Pumasi | Share of the work | Bonds needed | Prepaid channels would lock |
+| Way of working (20 agents) | Worth of work | Moved, netted per pair | Moved, Pumasi | Share of the work | Cash to pay every job at once | Bonds for Pumasi |
 |---|---:|---:|---:|---:|---:|---:|
 | village | $38.99 | $32.21 | **$6.17** | 16% | $9.49 | $38.99 |
 | random | $38.99 | $19.11 | **$4.52** | 12% | $8.30 | $38.99 |
@@ -48,24 +48,36 @@ order fields one by one; those are not counted here, which favours per-job payme
 | layers | $38.98 | $38.98 | **$15.55** | 40% | $17.79 | $38.98 |
 | one seller | $39.05 | $39.05 | **$39.05** | 100% | $39.05 | $39.05 |
 
-"Bonds needed" is the sum of how deep each agent is in the red at its worst moment of the day. It is the same amount of cash an
-agent would need to pay every job on the spot, so **Pumasi does not need less money than paying at once**. It needs far less than
-prepaid channels, which lock the day's whole outflow of every pair. Clearing more than once a day shrinks the bonds.
+"Cash to pay every job at once" is the sum of how deep each agent is in the red at its worst moment of the day. "Bonds for Pumasi" is
+everything the agents order in a day: the clerk stamps a ticket only if the debtor's bond covers all of its orders of that day,
+because nobody knows yet which of them will cancel. So **Pumasi does not need less money than paying at once; it needs more, as much
+as prepaid channels lock.** What it saves is payments, approvals and money that moves. One bond covers every partner, where channels
+need a deposit for each, and clearing more than once a day shrinks the bonds.
 
 ## Gas
 
-Measured on a local chain with this repository's contract and test token. A plain transfer of that token costs 55,720 gas; the real
-USDC costs more. "Whole day" = commit + one transfer and one `collect` per payer + one receipt per payee.
+Measured on a local chain with this repository's contract and test token. A transfer of that token from agent to agent costs 38,596
+gas, the first one into a pay box 55,720; the real USDC costs more. "Whole day" = commit + one transfer and one `collect` per payer +
+one receipt per payee. "One transfer per job" counts the transfer from agent to agent and nothing else.
 
-| Agents | Tickets | Payers | commitRound, all sign | one agent silent (its tickets) | everybody silent (tickets shown) | collect, per payer | receipt, per payee | Whole day | One transfer per job |
+| Agents | Tickets | Payers | commitRound, all sign | one agent silent (its tickets) | everybody silent | collect, per payer | receipt, per payee | Whole day | One transfer per job |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 5 | 50 | 2 | 581,717 | 995,707 (24) | 2,428,853 (100) | 152,954 | 47,497 | **1,189,053** | 2,786,000 |
-| 10 | 100 | 6 | 1,124,370 | 1,553,664 (24) | 5,135,082 (200) | 137,009 | 47,499 | **2,660,736** | 5,572,000 |
-| 20 | 200 | 11 | 2,004,391 | 2,341,743 (16) | 10,902,639 (400) | 135,507 | 47,497 | **4,772,846** | 11,144,000 |
-| 40 | 400 | 20 | 3,990,500 | 4,372,329 (19) | 24,685,481 (800) | 140,769 | 47,498 | **9,345,220** | 22,288,000 |
+| 5 | 50 | 2 | 690,274 | 816,549 (10) | 1,326,486 | 148,160 | 47,541 | **1,288,198** | 1,929,800 |
+| 10 | 100 | 6 | 1,375,614 | 1,489,465 (9) | 2,667,083 | 132,213 | 47,543 | **2,883,556** | 3,859,600 |
+| 20 | 200 | 11 | 2,485,525 | 2,600,590 (9) | 5,143,904 | 130,711 | 47,541 | **5,201,840** | 7,719,200 |
+| 40 | 400 | 20 | 4,913,199 | 5,003,643 (7) | 10,532,522 | 135,973 | 47,542 | **10,173,319** | 15,438,400 |
 
-A round is one transaction. A ticket of a silent agent costs about 25,900 gas to show, so on a chain with 30 million gas per
-block a round of 40 agents can show about 1,000 of them. More than that does not fit and is not split up yet.
+A round is one transaction, and it has to fit even if nobody signs. A ticket takes 64 bytes of it, and 192 more if its debtor is
+silent; it then costs about 14,000 gas more. Nodes pass on transactions of up to 131,072 bytes, so the clerk stops stamping before
+the worst case of the day would exceed 120,000 bytes, and no debtor gets more than 64 stamps a day. A fuller market clears more than
+once a day.
+
+| Agents | Tickets | Bytes, all sign | Bytes, everybody silent | A day takes at most |
+|---|---:|---:|---:|---:|
+| 5 | 50 | 5,092 | 14,212 | 460 tickets |
+| 10 | 100 | 9,796 | 28,036 | 454 tickets |
+| 20 | 200 | 19,012 | 55,492 | 442 tickets |
+| 40 | 400 | 37,828 | 110,788 | 417 tickets |
 
 In the HSP flow the platform can pay the gas of the payment itself; the commit, collect and receipt calls are paid by whoever sends them.
 
