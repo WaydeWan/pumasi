@@ -65,7 +65,7 @@ try {
   await village.openDay({ jobs: 300, seed: 1009 });
   const open = { ...opening, stage: await stage(), books: await books() };
   const cheats: Record<string, unknown> = {};
-  for (const kind of ['drop', 'inflate', 'overissue', 'silent', 'recipient', 'omit'] as const) cheats[kind] = await scene(kind);
+  for (const kind of ['drop', 'inflate', 'overissue', 'silent', 'recipient', 'redirect'] as const) cheats[kind] = await scene(kind);
 
   await sleep(400);
   const closing = begin();
@@ -75,9 +75,12 @@ try {
   const call = { jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: market.ledger.address, data }, 'latest'] };
   const rpc = await (await fetch(anvil.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(call) })).json() as { result: string };
   const committed = await books();
-  const leaves = committed[VILLAGERS[0].id].statement!.leaves;
-  for (const book of Object.values(committed)) delete (book.statement as { leaves?: unknown }).leaves; // the same list for everybody
-  const close = { ...closing, answer, stage: await stage(), books: committed, leaves, rpc: { data, result: rpc.result } };
+  const { table, plan } = committed[VILLAGERS[0].id].statement!;
+  for (const book of Object.values(committed)) { // the same table for everybody
+    const { table: _t, plan: _p, ...statement } = book.statement!;
+    Object.assign(book, { statement });
+  }
+  const close = { ...closing, answer, stage: await stage(), books: committed, table, plan, rpc: { data, result: rpc.result } };
 
   // Largest bill first; before each one, the scene of its debtor not paying.
   const unpaid: Record<string, unknown> = {};
@@ -102,6 +105,12 @@ try {
     console.log(debtor, bill.total, bill.status, `${sign.events.length}+${submit.events.length}+${settle.events.length} events`);
   }
   if (village.phase !== 'cleared' || !cleared) throw new Error('the round did not clear');
+
+  // A model can be wrong. A recording with a wrong answer in it is not kept: run it again.
+  const real = village.jobs.filter(j => j.live);
+  const wrong = real.filter(j => j.rejected || j.live!.by !== 'model');
+  const fact = real.find(j => j.kind === 'factcheck')!.live!.output;
+  if (real.length !== 6 || wrong.length || !/^\W*true\b/i.test(fact)) throw new Error(`a real job went wrong: ${JSON.stringify(wrong)} ${fact}`);
 
   const commit = execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim();
   const recording = {

@@ -7,16 +7,17 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { TicketTree } from '../src/core/merkle.ts';
+import type { Row } from '../src/core/types.ts';
 import { seeded, VILLAGERS } from '../src/village/villagers.ts';
 // @ts-expect-error plain JavaScript, also loaded by the page
-import { checkBook, readRound, rootOf } from '../web/verify.js';
+import { checkBook, readRound } from '../web/verify.js';
 // @ts-expect-error plain JavaScript, also loaded by the page
 import { Player, RPC } from './player.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const file = (name: string) => readFileSync(join(root, name), 'utf8');
 const r = JSON.parse(file('replay/recording.json'));
-const KINDS = ['drop', 'inflate', 'overissue', 'silent', 'recipient', 'omit'];
+const KINDS = ['drop', 'inflate', 'overissue', 'silent', 'recipient', 'redirect'];
 const ids: string[] = VILLAGERS.map(v => v.id);
 const debtors: string[] = r.close.answer.transfers.map((t: { from: string }) => t.from).filter((id: string, i: number, all: string[]) => all.indexOf(id) === i);
 const jobs = r.open.events.filter((e: unknown[]) => e[2] === 'job').map((e: unknown[]) => e[3]);
@@ -81,27 +82,46 @@ test('the page understands every recorded event', () => {
   assert.deepEqual(r.cleared.phase, 'cleared');
 });
 
-test('the recorded ticket hashes rebuild the recorded root, in the page’s own code and in the core', async () => {
-  const leaves: string[] = r.close.leaves;
-  assert.deepEqual([...leaves].sort(), leaves);
-  assert.deepEqual([...leaves].sort(), jobs.map((j: { hash: string }) => j.hash).sort());
-  assert.equal(rootOf(leaves), r.close.answer.root);
-  assert.equal(new TicketTree(leaves as `0x${string}`[]).root, r.close.answer.root);
+test('the real jobs were done well enough to be shown, and no price was paid that the hirer did not name or agree to', () => {
+  const live = jobs.filter((j: { live?: unknown }) => j.live).map((j: { live: Record<string, unknown> }) => j.live);
+  assert.ok(live.every((l: Record<string, unknown>) => l.deal === true && l.accepted === true && Number(l.cents) >= 1));
+  const fact = live.find((l: Record<string, unknown>) => l.kind === 'factcheck') as { brief: string; output: string };
+  assert.match(fact.brief, /published in 1446/);
+  assert.match(fact.output, /^\W*true\b/i);
+});
+
+test('the recorded day rebuilds the recorded root, in the page’s own code and in the core', async () => {
+  const { table } = r.close;
+  const hashes: string[] = table.map((row: { hash: string }) => row.hash);
+  assert.deepEqual([...hashes].sort(), hashes);
+  assert.deepEqual([...hashes].sort(), jobs.map((j: { hash: string }) => j.hash).sort());
+  const accountOf = (id: string) => r.idle.agents.find((a: { id: string }) => a.id === id).account;
+  const rows = table.map((row: { hash: string; debtor: string; creditor: string; amount: string }): Row =>
+    ({ ticket: row.hash as `0x${string}`, debtor: accountOf(row.debtor), creditor: accountOf(row.creditor), amount: BigInt(row.amount) }));
+  assert.equal(new TicketTree(rows).root, r.close.answer.root);
   const { player } = await work();
   await request(player, 'POST', '/api/day/close');
   const ask = async (_: string, init: { body: string }) => new Response(JSON.stringify((await request(player, 'POST', RPC, JSON.parse(init.body))).body));
+  const { chain } = player.state();
   for (const id of ids) {
     const { body: book } = await request(player, 'GET', `/api/agents/${id}/book`);
-    book.onChain = await readRound(player.state().chain, book.day, ask); // the recorded answer of the chain
+    book.onChain = await readRound(chain, book.day, ask); // the recorded answer of the chain
     assert.deepEqual(book.onChain, { root: r.close.answer.root, tickets: 306 });
-    const check = checkBook(book);
-    assert.ok(check.sorted && check.root && check.netOk && check.onLedger, id);
-    assert.equal(check.proofs, book.tickets.length, id);
+    const check = checkBook(book, chain, accountOf);
+    assert.ok(check.hashes && check.sorted && check.root && check.ownOk && check.netOk && check.onLedger, id);
+    assert.deepEqual([check.count, check.own], [306, book.tickets.length], id);
   }
-  // one wrong hash is noticed
+  // one cent more on one ticket is noticed
   const { body: book } = await request(player, 'GET', '/api/agents/cham/book');
-  book.statement.leaves[7] = `0x${'00'.repeat(31)}01`;
-  assert.equal(checkBook(book).root, false);
+  book.statement.table[7].amount = String(BigInt(book.statement.table[7].amount) + 10_000n);
+  const check = checkBook(book, chain, accountOf);
+  assert.deepEqual([check.hashes, check.root, check.netOk], [false, false, false]);
+});
+
+test('the recording holds no signature', () => {
+  const text = file('replay/recording.json');
+  assert.equal(text.match(/0x[0-9a-fA-F]{130}/), null);
+  assert.ok(!text.includes('payment_mandate_json'));
 });
 
 test('every bill was recorded from the press to the receipt', () => {
@@ -120,6 +140,7 @@ test('every bill was recorded from the press to the receipt', () => {
     assert.ok(paid.payouts.every(p => /^0x[0-9a-f]{64}$/.test(p.receipt)));
     assert.equal(paid.payouts.reduce((s, p) => s + cents(p.amount), 0), cents(total));
     const names = paid.steps.map(s => s.name);
+    assert.ok(![...sign.events, ...submit.events].some((e: unknown[]) => (e[3] as { steps?: { name: string }[] }).steps?.some(s => s.name === 'sign')), 'signed before both approvals');
     for (const step of ['get_chain_config', 'create_order', 'get_order', 'prepare_payment', 'sign', 'finalize_payment', 'submit_payment', 'query_payment', 'collect', 'receipt']) assert.ok(names.includes(step), `${debtor} ${step}`);
   }
 });

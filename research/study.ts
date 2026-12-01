@@ -5,10 +5,11 @@
  * settlement can do. Gas is measured on a local chain with the real contract. Writes research/results.json and
  * docs/RESEARCH.md. */
 import { writeFileSync } from 'node:fs';
+import { encodeFunctionData, size } from 'viem';
 import { startAnvil } from '../src/chain/anvil.ts';
-import { connect, testAccount } from '../src/chain/ledger.ts';
+import { LEDGER_ABI, commitArgs, connect, testAccount } from '../src/chain/ledger.ts';
 import { closeDay, openMarket, trade, USD } from '../src/chain/setup.ts';
-import { CENT } from '../src/clerk/clerk.ts';
+import { CENT, MAX_BYTES, worstBytes, type Round } from '../src/clerk/clerk.ts';
 import { netAll, settlementPlan } from '../src/core/netting.ts';
 import type { Address, Hex } from '../src/core/types.ts';
 import { seeded } from '../src/village/villagers.ts';
@@ -85,8 +86,9 @@ function measure(jobs: Job[], n: number) {
   const bilateral = [...both.values()].filter(x => x !== 0);
   const payers = new Set(plan.map(p => p.from)).size;
 
-  // Cash: the deepest an agent is in the red during the day. Paying every job at once needs it as working capital,
-  // Pumasi needs it as bond. Prepaid channels need the whole day's outflow of every pair up front.
+  // Cash: the deepest an agent is in the red during the day is the working capital for paying every job at once.
+  // The clerk of Pumasi counts orders, not nets, so the bonds have to cover the whole day's orders. Prepaid channels
+  // lock the same sum, split up by pair.
   const running = new Array<number>(n).fill(0);
   const deepest = new Array<number>(n).fill(0);
   for (const j of jobs) {
@@ -112,15 +114,20 @@ for (const graph of GRAPHS) {
       graph: graph.name, agents: n, jobs: n * JOBS_PER_AGENT,
       pairPayments: average(rows, 'pairPayments'), bilateralPayments: average(rows, 'bilateralPayments'), payments: average(rows, 'payments'),
       grossUsd: average(rows, 'gross') / 100, bilateralMovedUsd: average(rows, 'bilateralMoved') / 100, movedUsd: average(rows, 'moved') / 100,
-      cashUsd: average(rows, 'cash') / 100, channelsUsd: average(rows, 'gross') / 100,
+      cashUsd: average(rows, 'cash') / 100, bondUsd: average(rows, 'gross') / 100,
     });
   }
 }
 
 // ------------------------------------------------------------------ gas on a local chain
-type Gas = { agents: number; tickets: number; transfers: number; payers: number; commit: number; collect: number; receipt: number; silent: number; silentTickets: number; allSilent: number; allShown: number };
+type Gas = {
+  agents: number; tickets: number; transfers: number; payers: number; commit: number; collect: number; receipt: number;
+  silent: number; silentTickets: number; allSilent: number; bytes: number; allSilentBytes: number;
+};
 const gas: Gas[] = [];
-let transfer = 0;
+const bytes = (round: Round) => size(encodeFunctionData({ abi: LEDGER_ABI, functionName: 'commitRound', args: commitArgs(round) }));
+let transfer = 0; // into an empty pay box
+let between = 0; // from agent to agent
 const anvil = await startAnvil({ port: 8660, accounts: 70 });
 try {
   const chain = connect(anvil.url);
@@ -135,15 +142,15 @@ try {
     const snapshot = await chain.dev.snapshot();
     const quiet = market.members[0];
     const silent = await closeDay(market, { ask: (a, sign) => (a === quiet.account ? Promise.reject(new Error('silent')) : sign()) });
-    const silentTickets = silent.round.parties.find(p => p.agent === quiet.account)!.shown.length;
+    const silentTickets = silent.round.shown.length;
     await chain.dev.revert({ id: snapshot });
     market.clerk.nextDay(1n);
     const again = await chain.dev.snapshot();
     const nobody = await closeDay(market, { ask: () => Promise.reject(new Error('silent')) });
-    const allShown = nobody.round.parties.reduce((s, p) => s + p.shown.length, 0);
     await chain.dev.revert({ id: again });
     market.clerk.nextDay(1n);
     const { round, receipt } = await closeDay(market);
+    between ||= Number((await market.token.send(quiet.wallet, 'transfer', [market.members[1].account, 1n])).gasUsed);
     const payers = [...new Set(round.plan.map(p => p.from))];
     let collect = 0;
     let noted = 0;
@@ -165,7 +172,8 @@ try {
     gas.push({
       agents: n, tickets: round.tickets, transfers: round.plan.length, payers: payers.length, commit: Number(receipt.gasUsed),
       collect: Math.round(collect / payers.length), receipt: Math.round(noted / round.plan.length),
-      silent: Number(silent.receipt.gasUsed), silentTickets, allSilent: Number(nobody.receipt.gasUsed), allShown,
+      silent: Number(silent.receipt.gasUsed), silentTickets, allSilent: Number(nobody.receipt.gasUsed),
+      bytes: bytes(round), allSilentBytes: bytes(nobody.round),
     });
   }
 } finally {
@@ -174,7 +182,7 @@ try {
 
 // ------------------------------------------------------------------ write it down
 const root = new URL('..', import.meta.url);
-writeFileSync(new URL('research/results.json', root), `${JSON.stringify({ days: DAYS, jobsPerAgent: JOBS_PER_AGENT, results, gas, transfer }, null, 1)}\n`);
+writeFileSync(new URL('research/results.json', root), `${JSON.stringify({ days: DAYS, jobsPerAgent: JOBS_PER_AGENT, results, gas, transfer, between }, null, 1)}\n`);
 
 const whole = (x: unknown) => Math.round(Number(x)).toLocaleString('en');
 const usd = (x: unknown) => `$${Number(x).toFixed(2)}`;
@@ -191,10 +199,10 @@ const payments = table(
       `${whole(2 * Number(r.jobs))} → ${whole(2 * Number(r.payments))}`];
   })));
 const money = table(
-  ['Way of working (20 agents)', 'Worth of work', 'Moved, netted per pair', 'Moved, Pumasi', 'Share of the work', 'Bonds needed', 'Prepaid channels would lock'],
+  ['Way of working (20 agents)', 'Worth of work', 'Moved, netted per pair', 'Moved, Pumasi', 'Share of the work', 'Cash to pay every job at once', 'Bonds for Pumasi'],
   GRAPHS.map(g => {
     const r = at(g.name, 20);
-    return [g.name, usd(r.grossUsd), usd(r.bilateralMovedUsd), `**${usd(r.movedUsd)}**`, percent(r.movedUsd, r.grossUsd), usd(r.cashUsd), usd(r.channelsUsd)];
+    return [g.name, usd(r.grossUsd), usd(r.bilateralMovedUsd), `**${usd(r.movedUsd)}**`, percent(r.movedUsd, r.grossUsd), usd(r.cashUsd), usd(r.bondUsd)];
   }));
 const sizes = table(
   ['Village', ...SIZES.map(n => `${n} agents`)],
@@ -204,16 +212,21 @@ const sizes = table(
     ['Pumasi payments', ...SIZES.map(n => `**${whole(at('village', n).payments)}**`)],
     ['money moved', ...SIZES.map(n => percent(at('village', n).movedUsd, at('village', n).grossUsd))],
   ]);
+const wholeDay = (g: Gas) => g.commit + g.payers * (transfer + g.collect) + g.transfers * g.receipt;
 const gasTable = table(
-  ['Agents', 'Tickets', 'Payers', 'commitRound, all sign', 'one agent silent (its tickets)', 'everybody silent (tickets shown)', 'collect, per payer', 'receipt, per payee', 'Whole day', 'One transfer per job'],
+  ['Agents', 'Tickets', 'Payers', 'commitRound, all sign', 'one agent silent (its tickets)', 'everybody silent', 'collect, per payer', 'receipt, per payee', 'Whole day', 'One transfer per job'],
+  gas.map(g => [String(g.agents), whole(g.tickets), String(g.payers), whole(g.commit), `${whole(g.silent)} (${g.silentTickets})`, whole(g.allSilent), whole(g.collect), whole(g.receipt),
+    `**${whole(wholeDay(g))}**`, whole(g.tickets * between)]));
+const byteTable = table(
+  ['Agents', 'Tickets', 'Bytes, all sign', 'Bytes, everybody silent', 'A day takes at most'],
   gas.map(g => {
-    const total = g.commit + g.payers * (transfer + g.collect) + g.transfers * g.receipt;
-    return [String(g.agents), whole(g.tickets), String(g.payers), whole(g.commit), `${whole(g.silent)} (${g.silentTickets})`, `${whole(g.allSilent)} (${g.allShown})`, whole(g.collect), whole(g.receipt),
-      `**${whole(total)}**`, whole(g.tickets * transfer)];
+    let most = 0;
+    while (worstBytes(most + 1, g.agents) <= MAX_BYTES) most++;
+    return [String(g.agents), whole(g.tickets), whole(g.bytes), whole(g.allSilentBytes), `${whole(most)} tickets`];
   }));
 
 const biggest = gas.at(-1)!;
-const shownGas = Math.round((biggest.allSilent - biggest.commit) / biggest.allShown / 100) * 100;
+const shownGas = Math.round((biggest.allSilent - biggest.commit) / biggest.tickets / 100) * 100;
 const v10 = at('village', 10);
 const one = at('one seller', 20);
 writeFileSync(new URL('docs/RESEARCH.md', root), `# How much does netting save, and when does it not?
@@ -238,19 +251,25 @@ ${sizes}
 ## Money
 
 ${money}
-"Bonds needed" is the sum of how deep each agent is in the red at its worst moment of the day. It is the same amount of cash an
-agent would need to pay every job on the spot, so **Pumasi does not need less money than paying at once**. It needs far less than
-prepaid channels, which lock the day's whole outflow of every pair. Clearing more than once a day shrinks the bonds.
+"Cash to pay every job at once" is the sum of how deep each agent is in the red at its worst moment of the day. "Bonds for Pumasi" is
+everything the agents order in a day: the clerk stamps a ticket only if the debtor's bond covers all of its orders of that day,
+because nobody knows yet which of them will cancel. So **Pumasi does not need less money than paying at once; it needs more, as much
+as prepaid channels lock.** What it saves is payments, approvals and money that moves. One bond covers every partner, where channels
+need a deposit for each, and clearing more than once a day shrinks the bonds.
 
 ## Gas
 
-Measured on a local chain with this repository's contract and test token. A plain transfer of that token costs ${whole(transfer)} gas; the real
-USDC costs more. "Whole day" = commit + one transfer and one \`collect\` per payer + one receipt per payee.
+Measured on a local chain with this repository's contract and test token. A transfer of that token from agent to agent costs ${whole(between)}
+gas, the first one into a pay box ${whole(transfer)}; the real USDC costs more. "Whole day" = commit + one transfer and one \`collect\` per payer +
+one receipt per payee. "One transfer per job" counts the transfer from agent to agent and nothing else.
 
 ${gasTable}
-A round is one transaction. A ticket of a silent agent costs about ${whole(shownGas)} gas to show, so on a chain with 30 million gas per
-block a round of ${biggest.agents} agents can show about ${whole(Math.floor((30_000_000 - biggest.commit) / shownGas / 100) * 100)} of them. More than that does not fit and is not split up yet.
+A round is one transaction, and it has to fit even if nobody signs. A ticket takes 64 bytes of it, and 192 more if its debtor is
+silent; it then costs about ${whole(shownGas)} gas more. Nodes pass on transactions of up to 131,072 bytes, so the clerk stops stamping before
+the worst case of the day would exceed ${whole(MAX_BYTES)} bytes, and no debtor gets more than 64 stamps a day. A fuller market clears more than
+once a day.
 
+${byteTable}
 In the HSP flow the platform can pay the gas of the payment itself; the commit, collect and receipt calls are paid by whoever sends them.
 
 ## Where it does not help
@@ -263,4 +282,4 @@ In the HSP flow the platform can pay the gas of the payment itself; the commit, 
 
 In the village pattern with ten agents, ${whole(v10.jobs)} jobs become ${whole(v10.payments)} payments on average and ${percent(v10.movedUsd, v10.grossUsd)} of the money still moves.
 `);
-console.log(payments, '\n', sizes, '\n', money, '\n', gasTable);
+console.log(payments, '\n', sizes, '\n', money, '\n', gasTable, '\n', byteTable);
