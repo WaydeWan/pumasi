@@ -140,7 +140,8 @@ const line = await agent.signLine(statement, now);                              
 
 Netting is centuries old, and banks clear this way every day. x402 batch settlement compresses payments between one buyer and one
 seller. A Technical Disclosure Commons publication of April 2026 describes netting signed IOUs between agents. We found no running
-system that does it for agent payments, and none of the 133 projects in this hackathon nets. New here: tickets that can be proved
+system that does it for agent payments. We also went through the names and summaries of the 133 projects of this hackathon that
+were listed on December 1, 2026, and found none that nets; we did not read their code. New here: tickets that can be proved
 in and out of a round, a ledger that clears even if agents go silent, one pay box per debtor so that HSP needs one payment and the
 chain sees it, and a clerk who pays for its own omissions.
 
