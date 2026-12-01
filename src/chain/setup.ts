@@ -1,7 +1,7 @@
-import { keccak256, stringToHex, type Address, type Hex } from 'viem';
-import type { LocalAccount } from 'viem/accounts';
+import { keccak256, stringToHex, type Address, type Hex, type TransactionReceipt } from 'viem';
+import { privateKeyToAccount, type LocalAccount } from 'viem/accounts';
 import { PumasiAgent } from '../agent/agent.ts';
-import { Clerk } from '../clerk/clerk.ts';
+import { Clerk, type Round } from '../clerk/clerk.ts';
 import { pumasiDomain } from '../core/eip712.ts';
 import { lower, type Domain } from '../core/types.ts';
 import { Ledger, Token, testAccount, type Chain } from './ledger.ts';
@@ -50,7 +50,6 @@ export async function openMarket(chain: Chain, { agents, bond = 20n * USD, purse
   const deployer = testAccount(DEPLOYER);
   const clerkWallet = testAccount(CLERK);
   const clerkKey = demoKey('clerk');
-  const { privateKeyToAccount } = await import('viem/accounts');
   const clerkAccount = privateKeyToAccount(clerkKey);
 
   const token = await Token.deploy(chain, deployer);
@@ -70,7 +69,7 @@ export async function openMarket(chain: Chain, { agents, bond = 20n * USD, purse
     const wallet = testAccount(FIRST_AGENT + i);
     const account = lower(wallet.address);
     const agent = new PumasiAgent({
-      account, signerKey: demoKey(`agent ${i}`), domain, clerk: clerkAccount.address, signerOf,
+      account, signerKey: demoKey(`agent ${i}`), domain, clerk: clerkAccount.address, signerOf, currentDay: ledger.currentDay,
     });
     const posted = typeof bond === 'function' ? bond(i) : bond;
     await token.send(wallet, 'mint', [account, purse + posted]);
@@ -79,9 +78,7 @@ export async function openMarket(chain: Chain, { agents, bond = 20n * USD, purse
     signers.set(account, agent.signer);
     members.push({ wallet, account, agent });
   }
-  const clerk = new Clerk({
-    domain, key: clerkKey, day: await ledger.currentDay(), lookup: account => ledger.agent(account),
-  });
+  const clerk = new Clerk({ domain, key: clerkKey, day: await ledger.currentDay(), ledger });
   const memberOf = (account: string) => {
     const member = members.find(x => x.account === lower(account));
     if (!member) throw new Error(`no member ${account}`);
@@ -96,7 +93,7 @@ export async function trade(market: Market, from: number, to: number, amount: bi
   const creditor = market.members[to].agent;
   const order = { creditor: creditor.account, amount, day: market.clerk.day, job };
   const stamped = await debtor.hire(order, signed => market.clerk.stamp(signed));
-  await creditor.keep(stamped);
+  await creditor.keep(stamped, { ...order, debtor: debtor.account });
   return stamped;
 }
 
@@ -109,18 +106,32 @@ export async function closeDay(market: Market, {
   payWindow = 86_400n,
   ask,
   onSilent,
+  timeoutMs,
 }: {
   payWindow?: bigint;
   ask?: (account: Address, sign: () => Promise<Hex>) => Promise<Hex>;
   onSilent?: (account: Address, error: unknown) => void;
+  timeoutMs?: number;
 } = {}) {
+  const { clerk } = market;
   const now = await chainNow(market.chain);
-  const draft = market.clerk.draft(now + payWindow);
-  const round = await market.clerk.assemble(draft, (account, statement) => {
+  const draft = await clerk.close(now + payWindow);
+  const round = await clerk.assemble(draft, (account, statement) => {
     const sign = () => market.memberOf(account).agent.signLine(statement, now);
     return ask ? ask(account, sign) : sign();
-  }, onSilent);
-  const receipt = await market.ledger.commit(market.clerkWallet, round);
-  market.clerk.nextDay(round.day + 1n);
+  }, { onSilent, timeoutMs });
+  const receipt = await commit(market, round);
   return { round, receipt };
+}
+
+/** Sends the round to the ledger. If it does not get there, the day goes on. */
+export async function commit({ clerk, ledger, clerkWallet }: Market, round: Round): Promise<TransactionReceipt> {
+  try {
+    const receipt = await ledger.commit(clerkWallet, round);
+    clerk.nextDay(round.day + 1n);
+    return receipt;
+  } catch (error) {
+    if (await ledger.currentDay() === round.day) clerk.reopen();
+    throw error;
+  }
 }

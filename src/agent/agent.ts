@@ -1,9 +1,9 @@
 import { privateKeyToAccount } from 'viem/accounts';
-import { hashLine, hashReceipt, hashStamp, hashTicket, recover, signHash } from '../core/eip712.ts';
+import { hashLine, hashReceipt, hashRefusal, hashStamp, hashTicket, recover, signHash } from '../core/eip712.ts';
 import { jobHash } from '../core/canonical.ts';
 import { checkStatement, lineOf, type Problem } from '../core/statement.ts';
 import {
-  lower, sameAddress, type Address, type Domain, type Hex, type Receipt, type SignedTicket, type StampedTicket,
+  lower, lowerHex, sameAddress, type Address, type Domain, type Hex, type Receipt, type SignedTicket, type StampedTicket,
   type Statement, type Ticket,
 } from '../core/types.ts';
 
@@ -17,12 +17,27 @@ export class Refusal extends Error {
   }
 }
 
+/** The clerk will not stamp a ticket. `refusal` is its signed word for it. */
+export class TicketRejected extends Error {
+  readonly code: string;
+  readonly refusal: Hex | undefined;
+
+  constructor(code: string, message: string, refusal?: Hex) {
+    super(message);
+    this.code = code;
+    this.refusal = refusal;
+  }
+}
+
+/** What two agents agreed on. */
 export type Order = { creditor: Address; amount: bigint; day: bigint; job: unknown };
+export type Deal = Order & { debtor: Address };
+export type Stamper = (signed: SignedTicket) => Promise<StampedTicket>;
 
 /** One participant. This class is the whole SDK: a book of tickets and five signatures.
  *
  * - `account` is the wallet that owns the bond and pays or receives through HSP. The agent never holds its key.
- * - `signerKey` is a hot key for tickets, lines and receipts. It cannot move the bond. */
+ * - `signerKey` is a hot key for tickets, lines and receipts. It cannot withdraw the bond, but its tickets spend it. */
 export class PumasiAgent {
   readonly account: Address;
   readonly signer: Address;
@@ -30,7 +45,12 @@ export class PumasiAgent {
   private readonly clerk: Address;
   private readonly signerKey: Hex;
   private readonly signerOf: (account: Address) => Address | undefined;
+  private readonly currentDay: () => Promise<bigint>;
+  /** Stamped tickets and everything this agent signed, by the hash computed here, never by one that was sent. */
   private readonly book = new Map<Hex, StampedTicket>();
+  private readonly signed = new Map<Hex, SignedTicket>();
+  /** Signed tickets that have neither a stamp nor a refusal yet. */
+  private readonly unanswered = new Map<Hex, SignedTicket>();
   private readonly issued = new Map<bigint, bigint>();
   private orders: Promise<unknown> = Promise.resolve();
   private readonly paidThroughHsp = new Set<string>();
@@ -42,6 +62,8 @@ export class PumasiAgent {
     clerk: Address;
     /** Registered signer of another account, read from the ledger. */
     signerOf: (account: Address) => Address | undefined;
+    /** The market day the ledger has open. */
+    currentDay: () => Promise<bigint>;
   }) {
     this.account = lower(options.account);
     this.signerKey = options.signerKey;
@@ -49,27 +71,46 @@ export class PumasiAgent {
     this.domain = options.domain;
     this.clerk = options.clerk;
     this.signerOf = options.signerOf;
+    this.currentDay = options.currentDay;
   }
 
   // ---------------------------------------------------------------- as the one who hires
-  /** Signs the ticket for an accepted job and has it stamped. Orders go one after another, because the clerk takes an agent's
-   * tickets in the order of their numbers. If the clerk says no, the number is free again. The clerk gives the same stamp for
-   * the same ticket, so `stamp` may ask again if an answer gets lost. */
-  hire(order: Order, stamp: (signed: SignedTicket) => Promise<StampedTicket>): Promise<StampedTicket> {
+  /** Signs the ticket for an accepted job and has it stamped. Orders go one after another, because the clerk takes an
+   * agent's tickets in the order of their numbers. A ticket is a debt as soon as it is stamped, so one whose answer got
+   * lost keeps its number and is sent again before the next one. Only the clerk's signed refusal ends it. */
+  hire(order: Order, stamp: Stamper): Promise<StampedTicket> {
     const result = this.orders.then(async () => {
-      const signed = await this.issue(order);
-      let stamped: StampedTicket;
-      try {
-        stamped = await stamp(signed);
-      } catch (error) {
-        this.withdraw(signed.ticket);
-        throw error;
+      const day = await this.currentDay();
+      if (order.day !== day) throw new Error(`the order is for day ${order.day}, the ledger has day ${day} open`);
+      for (const waiting of [...this.unanswered.values()]) {
+        if (waiting.ticket.day !== order.day) continue;
+        await this.ask(waiting, stamp).catch(error => { if (this.unanswered.has(waiting.hash)) throw error; });
       }
-      await this.keep(stamped);
-      return stamped;
+      return this.ask(await this.issue(order), stamp);
     });
     this.orders = result.catch(() => {});
     return result;
+  }
+
+  private async ask(signed: SignedTicket, stamp: Stamper): Promise<StampedTicket> {
+    this.unanswered.set(signed.hash, signed);
+    let stamped: StampedTicket;
+    try {
+      stamped = await stamp(signed);
+    } catch (error) {
+      if (await this.isRefused(signed.hash, error)) this.unanswered.delete(signed.hash);
+      throw error;
+    }
+    if (hashTicket(this.domain, stamped.ticket) !== signed.hash) throw new Error('the clerk answered with another ticket');
+    await this.take(stamped);
+    this.unanswered.delete(signed.hash);
+    return stamped;
+  }
+
+  private async isRefused(hash: Hex, error: unknown): Promise<boolean> {
+    if (!(error instanceof TicketRejected) || !error.refusal) return false;
+    const by = await recover(hashRefusal(this.domain, hash, error.code), error.refusal);
+    return by !== undefined && sameAddress(by, this.clerk);
   }
 
   /** Signs the ticket for an accepted job. The number is taken at once, before anything else can ask for one. */
@@ -85,30 +126,42 @@ export class PumasiAgent {
       job: jobHash(order.job),
     };
     const hash = hashTicket(this.domain, ticket);
-    return { ticket, hash, debtorSig: await signHash(this.signerKey, hash) };
+    const signed = { ticket, hash, debtorSig: await signHash(this.signerKey, hash) };
+    this.signed.set(hash, signed);
+    return signed;
   }
 
-  /** The clerk turned the ticket down, so its number is free again. */
-  withdraw(ticket: Ticket): void {
-    if (this.issued.get(ticket.day) === ticket.seq) this.issued.set(ticket.day, ticket.seq - 1n);
+  // ---------------------------------------------------------------- as the one who works
+  /** Takes the ticket for a job this agent delivered. Throws unless it says exactly what was agreed on, for the day
+   * the ledger has open, with both signatures. Work that waits for a ticket should not start before this returns. */
+  async keep(stamped: StampedTicket, deal: Deal): Promise<void> {
+    const { ticket } = stamped;
+    if (!sameAddress(ticket.creditor, this.account)) throw new Error('the ticket does not pay me');
+    if (!sameAddress(ticket.debtor, deal.debtor) || !sameAddress(ticket.creditor, deal.creditor)) throw new Error('the ticket is between other agents');
+    if (ticket.amount !== deal.amount) throw new Error(`the ticket says ${ticket.amount}, we agreed on ${deal.amount}`);
+    if (lowerHex(ticket.job) !== lowerHex(jobHash(deal.job))) throw new Error('the ticket is for another job');
+    const day = await this.currentDay();
+    if (ticket.day !== deal.day || ticket.day !== day) throw new Error(`the ticket is for day ${ticket.day}, the ledger has day ${day} open`);
+    await this.take(stamped);
   }
 
-  // ---------------------------------------------------------------- both sides
-  /** Keeps a stamped ticket. Throws if a signature is wrong or the ticket is not about this agent. */
-  async keep(stamped: StampedTicket): Promise<void> {
-    const { ticket, hash } = stamped;
-    if (hashTicket(this.domain, ticket).toLowerCase() !== hash.toLowerCase()) throw new Error('the ticket hash is wrong');
-    if (!sameAddress(ticket.debtor, this.account) && !sameAddress(ticket.creditor, this.account)) {
-      throw new Error('the ticket is not mine');
-    }
+  /** Puts a ticket into the book. Throws if a signature is wrong or the ticket is not about this agent. */
+  private async take(stamped: StampedTicket): Promise<void> {
+    const { ticket } = stamped;
+    const hash = hashTicket(this.domain, ticket);
+    const mine = sameAddress(ticket.debtor, this.account);
+    if (hash !== lowerHex(stamped.hash)) throw new Error('the ticket hash is wrong');
+    if (!mine && !sameAddress(ticket.creditor, this.account)) throw new Error('the ticket is not mine');
     const signer = await recover(hash, stamped.debtorSig);
-    const expected = sameAddress(ticket.debtor, this.account) ? this.signer : this.signerOf(ticket.debtor);
+    const expected = mine ? this.signer : this.signerOf(ticket.debtor);
     if (!signer || !expected || !sameAddress(signer, expected)) throw new Error('the debtor did not sign this ticket');
     const stamp = await recover(hashStamp(this.domain, hash), stamped.stamp);
     if (!stamp || !sameAddress(stamp, this.clerk)) throw new Error('the clerk did not stamp this ticket');
-    this.book.set(hash, stamped);
+    this.book.set(hash, { ticket, hash, debtorSig: stamped.debtorSig, stamp: stamped.stamp });
+    if (mine) this.signed.set(hash, { ticket, hash, debtorSig: stamped.debtorSig });
   }
 
+  // ---------------------------------------------------------------- both sides
   tickets(day?: bigint): StampedTicket[] {
     return [...this.book.values()].filter(x => day === undefined || x.ticket.day === day);
   }
@@ -120,15 +173,18 @@ export class PumasiAgent {
   }
 
   // ---------------------------------------------------------------- at the end of the day
-  review(statement: Statement, now: bigint): Problem[] {
-    const day = statement.day;
+  /** Takes in the tickets that come with the statement, then checks the statement against everything it knows. */
+  async review(statement: Statement, now: bigint): Promise<Problem[]> {
     if (!sameAddress(statement.agent, this.account)) return [{ code: 'wrong-net', detail: 'this statement is for somebody else' }];
-    return checkStatement({ ...statement, agent: this.account }, this.tickets(day), { day, now });
+    for (const handed of statement.tickets) await this.take(handed).catch(() => {}); // an invalid one proves nothing
+    return checkStatement({ ...statement, agent: this.account }, {
+      held: this.tickets(), signed: new Set(this.signed.keys()), day: await this.currentDay(), now,
+    });
   }
 
   /** Signs its own line, or refuses with the reasons. */
   async signLine(statement: Statement, now: bigint): Promise<Hex> {
-    const problems = this.review(statement, now);
+    const problems = await this.review(statement, now);
     if (problems.length) throw new Refusal(problems);
     return signHash(this.signerKey, hashLine(this.domain, lineOf({ ...statement, agent: this.account })));
   }

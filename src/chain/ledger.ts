@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import {
-  createPublicClient, createTestClient, createWalletClient, defineChain, http, parseEventLogs,
+  createPublicClient, createTestClient, createWalletClient, decodeFunctionData, defineChain, http, parseEventLogs,
   type Abi, type Address, type Hex, type TransactionReceipt,
 } from 'viem';
 import { mnemonicToAccount, type LocalAccount } from 'viem/accounts';
-import type { Round, Shown } from '../clerk/clerk.ts';
-import type { SignedTicket } from '../core/types.ts';
+import { entryOf, type Round } from '../clerk/clerk.ts';
+import type { Gap } from '../core/merkle.ts';
+import { lower, sameAddress, type StampedTicket, type Ticket } from '../core/types.ts';
 
 type Artifact = { abi: Abi; bytecode: Hex };
 const artifacts = JSON.parse(readFileSync(new URL('./artifacts.json', import.meta.url), 'utf8')) as
@@ -100,22 +101,36 @@ export class Ledger {
     return mined(this.chain, await this.chain.writer(from).writeContract(request));
   }
 
-  async agent(account: Address): Promise<LedgerAgent | undefined> {
+  agent = async (account: Address): Promise<LedgerAgent | undefined> => {
     const [info, headroom] = await Promise.all([
       this.read<Omit<LedgerAgent, 'headroom'>>('agentInfo', [account]),
       this.read<bigint>('headroom', [account]),
     ]);
     return info.registered ? { ...info, headroom } : undefined;
-  }
+  };
 
   currentDay = () => this.read<bigint>('currentDay');
   payBox = (day: bigint, debtor: Address) => this.read<Address>('payBox', [day, debtor]);
 
   async round(day: bigint) {
-    const [root, tickets, transfers, open, payBy, committedAt] =
-      await this.read<[Hex, number, number, number, bigint, bigint]>('rounds', [day]);
-    return { root, tickets, transfers, open, payBy, committedAt, cleared: committedAt > 0n && open === 0 };
+    const [root, tickets, transfers, open, payBy, committedAt, byClerk] =
+      await this.read<[Hex, number, number, number, bigint, bigint, boolean]>('rounds', [day]);
+    return { root, tickets, transfers, open, payBy, committedAt, byClerk, cleared: committedAt > 0n && open === 0 };
   }
+
+  /** The tickets a round counts, read from the transaction that committed it. Undefined if it was sent some other way. */
+  counted = async (day: bigint): Promise<Hex[] | undefined> => {
+    const [log] = await this.chain.reader.getContractEvents({
+      address: this.address, abi: LEDGER_ABI, eventName: 'RoundCommitted', args: { day }, fromBlock: 0n,
+    });
+    if (!log?.transactionHash) return undefined;
+    const tx = await this.chain.reader.getTransaction({ hash: log.transactionHash });
+    if (!tx.to || !sameAddress(tx.to, this.address)) return undefined;
+    const { functionName, args } = decodeFunctionData({ abi: LEDGER_ABI, data: tx.input });
+    return functionName === 'commitRound' ? (args as unknown[])[2] as Hex[] : undefined;
+  };
+
+  claimed = (hash: Hex) => this.read<bigint>('claimed', [hash]);
 
   async bill(day: bigint, debtor: Address) {
     const [total, open, start, count] = await this.read<[bigint, bigint, number, number]>('bills', [day, debtor]);
@@ -141,14 +156,10 @@ export class Ledger {
   confirmPaid = (from: LocalAccount, day: bigint, index: number, paymentRequestId: string, txHash: Hex, sig: Hex) =>
     this.send(from, 'confirmPaid', [day, index, paymentRequestId, txHash, sig]);
 
-  claimOmitted(from: LocalAccount, signed: SignedTicket & { stamp: Hex }, gap: {
-    left: Hex; leftProof: Hex[]; right: Hex; rightProof: Hex[]; index: number;
-  }, debtorShown: Hex[] = []) {
-    return this.send(from, 'claimOmitted', [signed.ticket, signed.debtorSig, signed.stamp, gap, debtorShown]);
-  }
+  claimOmitted = (from: LocalAccount, { ticket, debtorSig, stamp }: StampedTicket, gap: Gap) =>
+    this.send(from, 'claimOmitted', [ticket, debtorSig, stamp, gap]);
 
-  isCleared = (shown: Pick<Shown, 'ticket' | 'index' | 'proof'>) =>
-    this.read<boolean>('isCleared', [shown.ticket, shown.index, shown.proof]);
+  isCleared = (ticket: Ticket, index: number, proof: Hex[]) => this.read<boolean>('isCleared', [ticket, index, proof]);
 
   events(receipt: TransactionReceipt) {
     return parseEventLogs({ abi: LEDGER_ABI, logs: receipt.logs }) as unknown as
@@ -156,7 +167,10 @@ export class Ledger {
   }
 }
 
-export const commitArgs = (round: Round) => [round.day, round.root, round.tickets, round.payBy, round.parties, round.plan];
+export function commitArgs({ day, payBy, tree, parties, shown, plan }: Round) {
+  const places = new Map(parties.map((p, i) => [lower(p.agent), i]));
+  return [day, payBy, tree.rows.map(row => row.ticket), tree.rows.map(row => entryOf(row, places)), parties, shown, plan];
+}
 
 /** The name of the contract error behind a failed call, for example NotCovered. */
 export function contractError(error: unknown): string {

@@ -1,44 +1,60 @@
-import { concatHex, keccak256, type Hex } from 'viem';
+import { concatHex, keccak256, numberToHex, pad, type Hex } from 'viem';
+import { lower, lowerHex, sameAddress, type Row, type Ticket } from './types.ts';
 
 const ZERO: Hex = `0x${'00'.repeat(32)}`;
+const NONE: Row = { ticket: ZERO, debtor: `0x${'00'.repeat(20)}`, creditor: `0x${'00'.repeat(20)}`, amount: 0n };
 
-/** Merkle tree over ticket hashes sorted ascending and padded with zeros to a power of two. Sorted leaves make
- * it possible to prove that a ticket is in the round, and also that it is not. Same tree as PumasiLedger. */
+export const rowOf = ({ ticket, hash }: { ticket: Ticket; hash: Hex }): Row =>
+  ({ ticket: lowerHex(hash), debtor: lower(ticket.debtor), creditor: lower(ticket.creditor), amount: ticket.amount });
+
+/** keccak256(abi.encode(ticket, debtor, creditor, amount)): a leaf of PumasiLedger's tree. */
+export const leafOf = (row: Row): Hex => keccak256(concatHex([
+  row.ticket, pad(row.debtor, { size: 32 }), pad(row.creditor, { size: 32 }), numberToHex(row.amount, { size: 32 }),
+]));
+
+export type Gap = { left: Row; leftProof: Hex[]; right: Row; rightProof: Hex[]; index: number };
+
+/** Merkle tree over the rows of a table, sorted by ticket hash and padded with zeros to a power of two. Sorted rows
+ * make it possible to prove that a ticket is in the round, and also that it is not. Same tree as PumasiLedger. */
 export class TicketTree {
-  readonly leaves: Hex[];
+  readonly rows: Row[];
   readonly root: Hex;
   private readonly levels: Hex[][];
+  private readonly places: Map<Hex, number>;
 
-  constructor(hashes: readonly Hex[]) {
-    this.leaves = [...hashes].map(hash => hash.toLowerCase() as Hex).sort();
-    for (let i = 1; i < this.leaves.length; i++) {
-      if (this.leaves[i] === this.leaves[i - 1]) throw new Error(`ticket ${this.leaves[i]} appears twice`);
-    }
-    this.levels = build(this.leaves);
+  constructor(rows: readonly Row[]) {
+    this.rows = rows.map(row => ({ ...row, ticket: lowerHex(row.ticket) })).sort((a, b) => (a.ticket < b.ticket ? -1 : 1));
+    this.places = new Map(this.rows.map((row, i) => [row.ticket, i]));
+    if (this.places.size !== this.rows.length) throw new Error('a ticket appears twice');
+    this.levels = build(this.rows.map(leafOf));
     this.root = this.levels.at(-1)?.[0] ?? ZERO;
   }
 
   indexOf(hash: Hex): number {
-    return this.leaves.indexOf(hash.toLowerCase() as Hex);
+    return this.places.get(lowerHex(hash)) ?? -1;
   }
 
   proof(index: number): Hex[] {
-    if (index < 0 || index >= this.leaves.length) throw new Error('no such leaf');
+    if (index < 0 || index >= this.rows.length) throw new Error('no such row');
     return this.levels.slice(0, -1).map((level, depth) => level[(index >> depth) ^ 1]);
   }
 
-  /** The two neighbours around the place where `hash` would be, or undefined if it is in the tree. */
-  gap(hash: Hex) {
-    const at = hash.toLowerCase() as Hex;
-    if (this.leaves.includes(at)) return undefined;
-    const index = this.leaves.filter(leaf => leaf < at).length;
-    const side = (i: number) => (i >= 0 && i < this.leaves.length
-      ? { leaf: this.leaves[i], proof: this.proof(i) } : { leaf: ZERO, proof: [] as Hex[] });
+  /** Proof that the table does not count this ticket: the rows around the place where it would be, or the row that has
+   * its hash but says something else. Undefined if the ticket is counted. */
+  gap({ ticket, hash }: { ticket: Ticket; hash: Hex }): Gap | undefined {
+    const at = lowerHex(hash);
+    const index = this.rows.filter(row => row.ticket < at).length;
+    const side = (i: number) => (i >= 0 && i < this.rows.length
+      ? { row: this.rows[i], proof: this.proof(i) } : { row: NONE, proof: [] as Hex[] });
     const left = side(index - 1);
     const right = side(index);
-    return { left: left.leaf, leftProof: left.proof, right: right.leaf, rightProof: right.proof, index };
+    if (right.row.ticket === at && sameRow(right.row, rowOf({ ticket, hash }))) return undefined;
+    return { left: left.row, leftProof: left.proof, right: right.row, rightProof: right.proof, index };
   }
 }
+
+export const sameRow = (a: Row, b: Row) => lowerHex(a.ticket) === lowerHex(b.ticket)
+  && sameAddress(a.debtor, b.debtor) && sameAddress(a.creditor, b.creditor) && a.amount === b.amount;
 
 function build(leaves: readonly Hex[]): Hex[][] {
   if (leaves.length === 0) return [];
@@ -54,24 +70,24 @@ function build(leaves: readonly Hex[]): Hex[][] {
   return levels;
 }
 
-/** The root of a list as it stands. Unlike TicketTree it does not sort, so a verifier sees what the clerk committed. */
-export function rootOf(leaves: readonly Hex[]): Hex {
-  return build(leaves).at(-1)?.[0] ?? ZERO;
+/** The root of a table as it stands. Unlike TicketTree it does not sort, so a verifier sees what the clerk shows. */
+export function rootOf(rows: readonly Row[]): Hex {
+  return build(rows.map(leafOf)).at(-1)?.[0] ?? ZERO;
 }
 
-export function verifyProof(root: Hex, count: number, leaf: Hex, index: number, proof: readonly Hex[]): boolean {
+export function verifyProof(root: Hex, count: number, row: Row, index: number, proof: readonly Hex[]): boolean {
   let depth = 0;
   while (2 ** depth < count) depth++;
   if (index >= count || proof.length !== depth) return false;
-  let node = leaf;
+  let node = leafOf(row);
   let at = index;
   for (const sibling of proof) {
     node = keccak256(at & 1 ? concatHex([sibling, node]) : concatHex([node, sibling]));
     at >>= 1;
   }
-  return node.toLowerCase() === root.toLowerCase();
+  return lowerHex(node) === lowerHex(root);
 }
 
-/** Strictly ascending: no duplicates and no hiding place for a second copy. */
-export const isSorted = (leaves: readonly Hex[]) =>
-  leaves.every((leaf, i) => i === 0 || leaves[i - 1].toLowerCase() < leaf.toLowerCase());
+/** Strictly ascending: no ticket twice and no hiding place for a second copy. */
+export const isSorted = (rows: readonly Row[]) => rows.every((row, i) =>
+  /^0x[0-9a-f]{64}$/i.test(row.ticket) && (i === 0 || lowerHex(rows[i - 1].ticket) < lowerHex(row.ticket)));

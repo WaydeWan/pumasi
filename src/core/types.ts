@@ -8,7 +8,7 @@ export type Ticket = {
   creditor: Address;
   amount: bigint;
   day: bigint;
-  /** Running number of the debtor's tickets that day, from 1 without gaps. */
+  /** Running number of the tickets the debtor signed that day. A ticket the clerk refuses uses its number up. */
   seq: bigint;
   /** Hash of the job record: terms, result and acceptance. */
   job: Hex;
@@ -17,9 +17,12 @@ export type Ticket = {
 export type SignedTicket = { ticket: Ticket; hash: Hex; debtorSig: Hex };
 export type StampedTicket = SignedTicket & { stamp: Hex };
 
+/** One row of a round's table. The table is on the chain: who hired whom for how much. */
+export type Row = { ticket: Hex; debtor: Address; creditor: Address; amount: bigint };
+
 export type Pay = { from: Address; to: Address; amount: bigint };
 
-/** What every participant of a round signs about itself. */
+/** What a participant of a round signs about itself. */
 export type Line = {
   day: bigint;
   root: Hex;
@@ -46,8 +49,10 @@ export type Domain = { name: string; version: string; chainId: number; verifying
 export type Statement = {
   day: bigint;
   root: Hex;
-  /** Hashes of all tickets of the day, sorted. The contents of other agents' tickets stay private. */
-  leaves: Hex[];
+  /** The whole table, sorted by ticket hash. */
+  rows: Row[];
+  /** The agent's own tickets, so that one whose delivery was lost does not make it refuse. */
+  tickets: StampedTicket[];
   payBy: bigint;
   plan: Pay[];
   agent: Address;
@@ -55,5 +60,6 @@ export type Statement = {
 };
 
 export const lower = (address: string) => address.toLowerCase() as Address;
+export const lowerHex = (hex: string) => hex.toLowerCase() as Hex;
 export const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const byAddress = (a: string, b: string) => (lower(a) < lower(b) ? -1 : lower(a) > lower(b) ? 1 : 0);
