@@ -159,6 +159,7 @@ const TEXT = {
   'x_problem_ticket-missing': ['my ${amount} ticket with {other} is not in the table', '{other}와의 ${amount} 쪽지가 표에 없습니다', '我和 {other} 的那张 ${amount} 的票不在表里'],
   'x_problem_ticket-changed': ['my ${amount} ticket with {other} says something else in the table', '{other}와의 ${amount} 쪽지가 표에는 다르게 적혀 있습니다', '我和 {other} 的那张 ${amount} 的票在表里被改了'],
   'x_problem_not-my-debt': ['the table says I owe {other} ${amount}; I never signed that', '표에는 {other}에게 ${amount}를 빚졌다고 되어 있지만, 서명한 적이 없습니다', '表里说我欠 {other} ${amount}，可我从没签过'],
+  'x_problem_refused-ticket': ['the table counts my ${amount} ticket for {other}, which the clerk refused in writing', '서기가 서면으로 거절한 {other}의 ${amount} 쪽지를 표가 세고 있습니다', '表里算上了我给 {other} 的那张 ${amount} 的票，可账房书面拒绝过它'],
   'x_problem_wrong-net': ['the table adds up to ${mine} for me, the statement says ${theirs}', '표의 합계는 ${mine}인데 명세서는 ${theirs}입니다', '表里我的合计是 ${mine}，对账单写的是 ${theirs}'],
   'x_problem_bad-plan': ['the payments do not match the table', '결제 계획이 표와 맞지 않습니다', '付款计划和表对不上'],
   'x_problem_wrong-root': ['the root does not belong to the table', '루트가 표와 맞지 않습니다', '树根和表对不上'],
@@ -262,6 +263,7 @@ const TEXT = {
   'wait until the jobs of the day are done': ['Wait until the jobs of the day are done.', '오늘 일이 끝날 때까지 기다리세요.', '请等今天的活干完。'],
   'wait until the payment in progress is finished': ['Wait until the payment in progress is finished.', '진행 중인 결제가 끝날 때까지 기다리세요.', '请等正在进行的付款结束。'],
   'clear the market first and leave a bill unpaid': ['Clear the market first and leave a bill unpaid.', '먼저 셈을 하고 청구서 하나를 남겨 두세요.', '请先清账，并留一张没付的账单。'],
+  'wait until the market is cleared': ['Wait until the market is cleared.', '셈이 끝날 때까지 기다리세요.', '请等账清完。'],
   'wait until the scene is over': ['Wait until the scene is over.', '장면이 끝날 때까지 기다리세요.', '请等这一幕演完。'],
   lost: ['The demo has stopped. Start it again with npm run demo.', '데모가 멈췄습니다. npm run demo로 다시 시작하세요.', '演示已停止，请用 npm run demo 重新启动。'],
 };
