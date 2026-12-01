@@ -5,6 +5,9 @@
 [English](README.md) · [한국어](README.ko.md) · [工作原理](docs/ARCHITECTURE.md) · [安全](docs/SECURITY.md) · [HSP 逐字段说明](docs/HSP.md) ·
 [数据](docs/RESEARCH.md)
 
+**不用安装就能打开：** [waydewan.github.io/pumasi](https://waydewan.github.io/pumasi/) 回放这个演示的一次录制，页面和按钮都一样。那是本地链上的录制，
+没有实时内容。
+
 ![循环的债务互相抵消](docs/img/2-clear.jpg)
 
 HSK Chain Horizon Hackathon Seoul，Track 2：Agent Payments & A2A Settlement。

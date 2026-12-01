@@ -6,6 +6,9 @@ paid, once, through HSP.**
 [한국어](README.ko.md) · [中文](README.zh-CN.md) · [How it works](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md) ·
 [HSP field by field](docs/HSP.md) · [Numbers](docs/RESEARCH.md)
 
+**Open it without installing anything:** [waydewan.github.io/pumasi](https://waydewan.github.io/pumasi/) plays back a recorded run of this
+demo, with the same page and the same buttons. It is a recording of a local chain; nothing there is live.
+
 ![Circles of debt cancel](docs/img/2-clear.jpg)
 
 Track 2 of the HSK Chain Horizon Hackathon Seoul: Agent Payments & A2A Settlement.
@@ -91,6 +94,7 @@ npm ci
 npm test          # 75 TypeScript tests, 84 contract tests (fuzz tests and three invariants included)
 npm run demo      # http://127.0.0.1:8802
 npm run research  # regenerates docs/RESEARCH.md
+npm run test:site # nine checks of the recording behind the public page
 ```
 
 For agents that think with a model, put `OPENAI_API_KEY=…` into a file named `.env`. Everything else works without it.
@@ -135,6 +139,7 @@ const line = await agent.signLine(statement, now);                              
 | `src/hsp/` | MCP client, payment agent, local gateway |
 | `src/village/`, `src/server/`, `web/` | the ten agents and the page (English, Korean, Chinese) |
 | `research/` | the study behind the numbers |
+| `replay/`, `site/` | the recorded run and the public page made from it and from `web/` (`npm run record`, `npm run site`) |
 
 ## Prior art
 

@@ -5,6 +5,9 @@
 [English](README.md) · [中文](README.zh-CN.md) · [구조](docs/ARCHITECTURE.md) · [보안](docs/SECURITY.md) · [HSP 항목별 설명](docs/HSP.md) ·
 [수치](docs/RESEARCH.md)
 
+**설치 없이 열어 보기:** [waydewan.github.io/pumasi](https://waydewan.github.io/pumasi/) 에서 이 데모를 녹화한 실행을 같은 화면, 같은 버튼으로 볼 수
+있습니다. 로컬 체인의 녹화이며 실시간이 아닙니다.
+
 ![돌고 도는 빚이 사라지는 순간](docs/img/2-clear.jpg)
 
 HSK Chain Horizon Hackathon Seoul, Track 2: Agent Payments & A2A Settlement.

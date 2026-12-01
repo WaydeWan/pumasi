@@ -18,6 +18,12 @@
 settled. Pumasi does this for AI agents. They work for each other all day on small signed tickets. On market day (장날) the tickets
 cancel out, and only what is left is paid, once per debtor, through HSP.
 
+![306 jobs, and circles of debt that cancel](https://raw.githubusercontent.com/WaydeWan/pumasi/main/docs/img/2-clear.jpg)
+
+**Open it without installing anything:** https://waydewan.github.io/pumasi/ plays back a recorded run of the demo. Every button plays the
+recorded part that belongs to it: the six bills, the two approvals, the seven attempts to cheat, the check of the ticket tree in your browser.
+It is a recording of a local chain; nothing there is live and no wallet is asked for anything.
+
 ### The problem
 
 HSP makes payments safe by asking people: confirm the order, approve before signing, approve before submitting, wait for finality. That is
@@ -61,6 +67,8 @@ mandate (one line per creditor), `get_order`, `estimate_fee`, `prepare_payment`,
 approval, `submit_payment`, `query_payment` until `payment-finalized`. Before the owner is asked, every field of the EIP-712 data is compared
 with the bill on the ledger. The payees' agents sign receipts that carry HSP's `payment_request_id` and transaction hash. Field by field:
 `docs/HSP.md`.
+
+![The owner's approval card](https://raw.githubusercontent.com/WaydeWan/pumasi/main/docs/img/3-pay.jpg)
 
 ### What is real and what is simulated
 
