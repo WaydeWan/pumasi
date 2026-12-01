@@ -144,7 +144,10 @@ export async function payThroughHsp({
     });
     onStep({
       name: 'prepare_payment',
-      detail: { token_total_raw: prepared.token_total_raw, quote_expires_at: prepared.quote_expires_at, cart_hash: prepared.cart_hash },
+      detail: {
+        pay_to: prepared.pay_to, payer: prepared.payer, token_total_raw: prepared.token_total_raw, cart_hash: prepared.cart_hash,
+        quote_expires_at: prepared.quote_expires_at, primary_type: prepared.eip712.primaryType, nonce: prepared.eip712.message.nonce,
+      },
     });
     const card = (step: 'sign' | 'submit'): ApprovalCard => ({
       step,

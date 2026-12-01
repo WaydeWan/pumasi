@@ -1,13 +1,13 @@
 import { EventEmitter } from 'node:events';
 import type { Address, Hex } from 'viem';
-import { CENT, TicketRejected, type Draft, type Round } from '../clerk/clerk.ts';
-import { chainNow, demoKey, openMarket, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
+import { CENT, draftOf, shownFor, TicketRejected, type Draft, type Party, type Round } from '../clerk/clerk.ts';
+import { chainNow, commit, demoKey, openMarket, showUsd, trade, USD, type Market, type Member } from '../chain/setup.ts';
 import { commitArgs, connect, contractError, LEDGER_ABI, type Chain } from '../chain/ledger.ts';
 import { lineOf, type Problem } from '../core/statement.ts';
-import { rootOf, TicketTree } from '../core/merkle.ts';
+import { rowOf, TicketTree } from '../core/merkle.ts';
 import { netAll, settlementPlan } from '../core/netting.ts';
-import { hashLine, signHash } from '../core/eip712.ts';
-import { lower, sameAddress, type Statement } from '../core/types.ts';
+import { hashStamp, hashTicket, signHash } from '../core/eip712.ts';
+import { byAddress, lower, sameAddress, type StampedTicket, type Statement } from '../core/types.ts';
 import { HspClient, HspError } from '../hsp/client.ts';
 import { Declined, checkPrepared, cartFor, networksIn, newReference, payThroughHsp, type ApprovalCard, type HspPayment, type Step, type Terms } from '../hsp/pay.ts';
 import { walletOf } from '../hsp/wallet.ts';
@@ -43,7 +43,7 @@ export type BillView = {
   error?: string;
 };
 
-export type LineView = { agent: string; net: string; signed: boolean; sig?: Hex; problems: Problem[]; tickets: number };
+export type LineView = { agent: string; net: string; signed: boolean; sig?: string; problems: Problem[]; tickets: number };
 export type RoundView = {
   day: number;
   root: Hex;
@@ -57,7 +57,7 @@ export type RoundView = {
   transfers: { index: number; from: string; to: string; amount: string }[];
 };
 
-export type CheatKind = 'drop' | 'inflate' | 'overissue' | 'silent' | 'default' | 'omit' | 'recipient';
+export type CheatKind = 'drop' | 'inflate' | 'redirect' | 'overissue' | 'silent' | 'recipient' | 'default';
 /** A scene in steps. The page turns `key` and `values` into a sentence; amounts are dollars, names are agent ids. */
 export type CheatStep = { who: string; key: string; values: Record<string, string>; ok: boolean };
 export type CheatResult = { kind: CheatKind; steps: CheatStep[]; verdict: string };
@@ -145,11 +145,11 @@ export class Village extends EventEmitter {
   private async liveJob(job: (typeof LIVE_JOBS)[number]) {
     const result = await doLiveJob(job, this.llm);
     if (this.phase !== 'open') return;
-    if (!result.accepted) {
-      // The hirer is not satisfied: no ticket, nothing is owed.
+    if (!result.deal || !result.accepted) {
+      // No deal, or the hirer is not satisfied: no ticket, nothing is owed.
       const view: JobView = {
         n: this.jobs.length + 1, hirer: result.hirer, provider: result.provider, kind: result.kind, cents: result.cents, live: result,
-        rejected: 'not-accepted',
+        rejected: result.deal ? 'not-accepted' : 'no-deal',
       };
       this.jobs.push(view);
       this.tell('job', { ...view, nets: this.nets() });
@@ -186,35 +186,51 @@ export class Village extends EventEmitter {
     if (this.phase !== 'open') throw new Error('the market is not open');
     if (this.running) throw new Error('the last jobs are still being finished');
     this.setPhase('closing');
+    const { clerk, ledger } = this.market;
+    const day = clerk.day;
+    try {
+      return await this.clearDay(day);
+    } catch (error) {
+      // The round is not on the ledger: the day goes on.
+      if (this.phase === 'closing' && await ledger.currentDay() === day) {
+        clerk.reopen();
+        Object.assign(this, { lines: [], draft: undefined });
+        this.setPhase('open');
+      }
+      throw error;
+    }
+  }
+
+  private async clearDay(day: bigint): Promise<RoundView> {
     const { market } = this;
-    const day = market.clerk.day;
     this.lines = [];
     const now = await chainNow(market.chain);
-    this.draft = market.clerk.draft(now + 86_400n);
+    this.draft = await market.clerk.close(now + 86_400n);
     this.tell('draft', this.draftView());
+    const signed = new Map<Address, Hex>();
     for (const v of VILLAGERS) {
       const statement = this.statement(v.id)!;
-      const { agent } = this.member(v.id);
-      const problems = agent.review(statement, now);
+      const { agent, account } = this.member(v.id);
+      const problems = await agent.review(statement, now);
       const line: LineView = {
         agent: v.id, net: showUsd(statement.net), signed: false, problems, tickets: agent.tickets(day).length,
       };
       if (!problems.length) {
-        line.sig = await agent.signLine(statement, now);
+        const sig = await agent.signLine(statement, now);
+        signed.set(account, sig);
+        line.sig = `${sig.slice(0, 6)}…${sig.slice(-4)}`;
         line.signed = true;
       }
       this.lines.push(line);
       this.tell('line', line);
       if (this.lineDelayMs) await new Promise(done => setTimeout(done, this.lineDelayMs));
     }
-    const signed = new Map(this.lines.filter(l => l.sig).map(l => [this.member(l.agent).account, l.sig!]));
     const round = await market.clerk.assemble(this.draft, async account => {
       const sig = signed.get(account);
       if (!sig) throw new Error('refused');
       return sig;
     });
-    const receipt = await this.tx(() => market.ledger.commit(market.clerkWallet, round));
-    market.clerk.nextDay(day + 1n);
+    const receipt = await this.tx(() => commit(market, round));
     this.roundData = round;
     const transfers = round.plan.map((p, index) => ({ index, from: this.idOf(p.from), to: this.idOf(p.to), amount: showUsd(p.amount) }));
     this.round = {
@@ -289,6 +305,8 @@ export class Village extends EventEmitter {
       const payment = await payThroughHsp({
         hsp: this.hsp, terms, wallet: walletOf(debtor.wallet), chainId: market.chain.chainId, token: market.token.address,
         pollMs: this.hspPollMs, giveUpMs: 120_000,
+        // The bill on the page shows the three fields, and paying starts with the owner's click on it.
+        confirm: async () => true,
         approve: card => {
           bill.card = card;
           this.show(bill, card.step === 'sign' ? 'approve-sign' : 'approve-submit');
@@ -364,11 +382,20 @@ export class Village extends EventEmitter {
       if (draft.tickets === 0) throw new Error('let the agents trade first');
       return draft;
     };
-    const signAll = (draft: Draft, except: string[] = [], change?: (s: Statement) => Statement) =>
-      market.clerk.assemble(draft, (account, s) => {
-        if (except.includes(this.idOf(account))) return Promise.reject(new Error('silent'));
-        return market.memberOf(account).agent.signLine(change ? change(s) : s, now);
-      });
+    /** Lines of everybody who signs; for the rest the tickets they signed are shown. */
+    const assemble = async (draft: Draft, tickets: readonly StampedTicket[], away: string[] = []) => {
+      const refused: string[] = [];
+      const parties = await Promise.all([...draft.nets.keys()].map(async (account): Promise<Party> => {
+        const id = this.idOf(account);
+        const sig = away.includes(id) ? undefined
+          : await market.memberOf(account).agent.signLine(market.clerk.statementFor(draft, account), now).catch(() => undefined);
+        if (!sig) refused.push(id);
+        return { agent: account, sig: sig ?? '0x' };
+      }));
+      parties.sort((a, b) => byAddress(a.agent, b.agent));
+      const round: Round = { ...draft, parties, shown: shownFor(draft, parties, tickets) };
+      return { round, refused };
+    };
     const tryCommit = async (round: Round) => {
       try {
         await market.chain.reader.simulateContract({
@@ -381,34 +408,46 @@ export class Village extends EventEmitter {
       }
     };
 
-    if (kind === 'drop') {
-      const draft = fresh();
-      const victim = this.richest(draft);
-      const { agent, account } = this.member(victim);
-      const lost = agent.tickets(draft.day).find(t => sameAddress(t.ticket.creditor, account))!;
-      const honest = this.statement(victim, draft)!;
-      const leaves = honest.leaves.filter(l => l !== lost.hash);
-      const forged: Statement = { ...honest, leaves, root: rootOf(leaves), net: honest.net - lost.ticket.amount };
-      say('clerk', 'drop', true, { amount: showUsd(lost.ticket.amount), debtor: this.idOf(lost.ticket.debtor), victim });
-      for (const problem of agent.review(forged, now)) this.sayProblem(say, victim, problem);
-      const round = await signAll(draft, [victim]);
-      say('ledger', 'refusesUnsigned', false, { error: await tryCommit({ ...round, root: forged.root, tickets: leaves.length }) });
-      return;
-    }
     if (kind === 'inflate') {
       const draft = fresh();
       const victim = this.poorest(draft);
-      const honest = this.statement(victim, draft)!;
-      const forged = { ...honest, net: honest.net - USD };
-      say('clerk', 'inflate', true, { forged: showUsd(-forged.net), honest: showUsd(-honest.net), victim });
-      for (const problem of this.member(victim).agent.review(forged, now)) this.sayProblem(say, victim, problem);
-      const round = await signAll(draft, [victim]);
-      const me = this.member(victim).account;
-      const inflated: Round = { ...round, parties: round.parties.map(p => (p.agent === me ? { ...p, net: forged.net } : p)) };
-      say('ledger', 'refusesTickets', false, { victim, error: await tryCommit(inflated) });
-      const fakeSig = await signHash(`0x${'11'.repeat(32)}`, `0x${'22'.repeat(32)}`);
-      const signed: Round = { ...round, parties: round.parties.map(p => (p.agent === me ? { ...p, net: forged.net, shown: [], sig: fakeSig } : p)) };
-      say('ledger', 'refusesSignature', false, { error: await tryCommit(signed) });
+      const { account } = this.member(victim);
+      const friend = this.richest(draft);
+      // A job that never happened, with the clerk's stamp and a signature the clerk made up.
+      const ticket = { debtor: account, creditor: this.member(friend).account, amount: USD, day: draft.day, seq: 99n, job: draft.root };
+      const hash = hashTicket(market.domain, ticket);
+      const invented: StampedTicket = {
+        ticket, hash, debtorSig: await signHash(demoKey('nobody'), hash), stamp: await signHash(demoKey('clerk'), hashStamp(market.domain, hash)),
+      };
+      const list = [...market.clerk.list(), invented];
+      const forged = draftOf(list, draft.day, draft.payBy);
+      say('clerk', 'inflate', true, { amount: showUsd(ticket.amount), victim, friend });
+      for (const problem of await this.member(victim).agent.review(market.clerk.statementFor(forged, account), now)) this.sayProblem(say, victim, problem);
+      const { round } = await assemble(forged, list);
+      say('ledger', 'refusesTickets', false, { victim, error: await tryCommit(round) });
+      const line = await signHash(demoKey('nobody'), hash);
+      const parties = round.parties.map(p => (p.agent === account ? { ...p, sig: line } : p));
+      say('ledger', 'refusesSignature', false, { error: await tryCommit({ ...round, parties, shown: shownFor(round, parties, list) }) });
+      return;
+    }
+    if (kind === 'redirect') {
+      const draft = fresh();
+      const victim = this.richest(draft);
+      const thief = VILLAGERS.find(v => v.id !== victim && this.indexOf(v.id) !== this.indexOf(this.poorest(draft)))!.id;
+      const list = market.clerk.list();
+      const { account } = this.member(victim);
+      const taken = list.find(t => sameAddress(t.ticket.creditor, account) && this.idOf(t.ticket.debtor) !== thief)!;
+      const debtor = this.idOf(taken.ticket.debtor);
+      const rows = list.map(t => (t === taken ? { ...rowOf(t), creditor: this.member(thief).account } : rowOf(t)));
+      const tree = new TicketTree(rows);
+      const nets = netAll(rows);
+      const forged: Draft = { ...draft, tree, root: tree.root, nets, plan: settlementPlan(nets) };
+      say('clerk', 'redirect', true, { amount: showUsd(taken.ticket.amount), debtor, victim, thief });
+      for (const who of [debtor, victim]) {
+        for (const problem of await this.member(who).agent.review(market.clerk.statementFor(forged, this.member(who).account), now)) this.sayProblem(say, who, problem);
+      }
+      const { round } = await assemble(forged, list);
+      say('ledger', 'refusesRedirect', false, { debtor, victim, error: await tryCommit(round) });
       return;
     }
     if (kind === 'overissue') {
@@ -417,7 +456,8 @@ export class Village extends EventEmitter {
       const greedy = this.poorest(fresh());
       const { agent, account } = this.member(greedy);
       const info = (await market.ledger.agent(account))!;
-      const left = market.clerk.net(account) + info.headroom;
+      const ordered = market.clerk.owes(account);
+      const left = info.headroom - ordered;
       const amount = left - (left % CENT) + CENT;
       const other = VILLAGERS.find(v => v.id !== greedy)!.id;
       say(greedy, 'limit', true, { bond: showUsd(info.headroom), left: showUsd(left) });
@@ -426,7 +466,7 @@ export class Village extends EventEmitter {
       try {
         await agent.hire(order, signed => market.clerk.stamp(signed));
       } catch (error) {
-        say('clerk', 'noStamp', false, { error: (error as TicketRejected).code, owed: showUsd(amount - market.clerk.net(account)), bond: showUsd(info.headroom) });
+        say('clerk', 'noStamp', false, { error: (error as TicketRejected).code, owed: showUsd(ordered + amount), bond: showUsd(info.headroom) });
       }
       return;
     }
@@ -434,9 +474,8 @@ export class Village extends EventEmitter {
       const draft = fresh();
       const quiet = this.poorest(draft);
       say(quiet, 'silent', true, { amount: showUsd(-draft.nets.get(this.member(quiet).account)!) });
-      const round = await signAll(draft, [quiet]);
-      const party = round.parties.find(p => p.agent === this.member(quiet).account)!;
-      say('clerk', 'shows', true, { n: String(party.shown.length), quiet });
+      const { round } = await assemble(draft, market.clerk.list(), [quiet]);
+      say('clerk', 'shows', true, { n: String(round.shown.length), quiet });
       say('ledger', 'recomputes', true, { answer: await tryCommit(round) });
       return;
     }
@@ -469,7 +508,10 @@ export class Village extends EventEmitter {
       }
       return;
     }
-    await this.rehearse(() => (kind === 'default' ? this.playDefault(say) : this.playOmission(say, fresh())));
+    if (kind === 'default') return this.rehearse(() => this.playDefault(say));
+    if (this.running) throw new Error('wait until the jobs of the day are done');
+    const draft = fresh();
+    return this.rehearse(() => this.playDrop(say, draft, assemble));
   }
 
   /** Plays a scene on the real ledger and then rolls the local chain back. */
@@ -500,30 +542,31 @@ export class Village extends EventEmitter {
     say('ledger', 'suspends', false, { debtor: bill.debtor, bond: showUsd(info.bond), headroom: showUsd(info.headroom) });
   }
 
-  private async playOmission(say: Say, draft: Draft): Promise<void> {
+  /** The clerk leaves a ticket out. Both sides refuse, the round is committed all the same, and the ledger makes it good. */
+  private async playDrop(
+    say: Say, draft: Draft, assemble: (draft: Draft, tickets: readonly StampedTicket[]) => Promise<{ round: Round; refused: string[] }>,
+  ): Promise<void> {
     const { market } = this;
     const victim = this.richest(draft);
     const { account } = this.member(victim);
     const lost = market.clerk.list().find(t => sameAddress(t.ticket.creditor, account))!;
-    const partner = lower(lost.ticket.debtor);
-    const kept = market.clerk.list().filter(t => t.hash !== lost.hash);
-    const tree = new TicketTree(kept.map(t => t.hash));
-    const nets = netAll(kept.map(t => t.ticket));
-    const forged: Draft = { ...draft, tree, nets, plan: settlementPlan(nets), root: tree.root, tickets: tree.leaves.length };
-    say('clerk', 'omits', true, { amount: showUsd(lost.ticket.amount), debtor: this.idOf(partner), victim });
+    const debtor = this.idOf(lost.ticket.debtor);
+    const kept = market.clerk.list().filter(t => t !== lost);
+    const forged = draftOf(kept, draft.day, draft.payBy);
+    say('clerk', 'drop', true, { amount: showUsd(lost.ticket.amount), debtor, victim });
     const now = await chainNow(market.chain);
-    const refusals: string[] = [];
-    const round = await market.clerk.assemble(forged, async (agent, statement) => {
-      const key = demoKey(`agent ${this.indexOf(this.idOf(agent))}`);
-      if (agent === account) throw new Error('away');
-      if (agent === partner) return signHash(key, hashLine(market.domain, lineOf(statement)));
-      return market.memberOf(agent).agent.signLine(statement, now);
-    }, agent => refusals.push(this.idOf(agent)));
+    for (const who of [victim, debtor]) {
+      for (const problem of await this.member(who).agent.review(market.clerk.statementFor(forged, this.member(who).account), now)) this.sayProblem(say, who, problem);
+    }
+    const { round, refused } = await assemble(forged, kept);
+    say('clerk', 'commitsAnyway', true, { n: String(round.shown.length) });
     const receipt = await market.ledger.commit(market.clerkWallet, round);
-    say('ledger', 'acceptsProved', true, { signed: String(round.parties.length - refusals.length), gas: Number(receipt.gasUsed).toLocaleString('en') });
+    say('ledger', 'takesRound', true, { signed: String(round.parties.length - refused.length), gas: Number(receipt.gasUsed).toLocaleString('en') });
     const before = await market.token.balance(account);
-    await market.ledger.claimOmitted(market.clerkWallet, lost, tree.gap(lost.hash)!);
+    const claim = await market.ledger.claimOmitted(market.clerkWallet, lost, round.tree.gap(lost)!);
+    const { args } = market.ledger.events(claim).find(e => e.eventName === 'OmissionPaid')!;
     say(victim, 'provesAbsence', true, { amount: showUsd((await market.token.balance(account)) - before) });
+    say('ledger', 'paidFrom', true, { debtor, fromDebtor: showUsd(args.fromDebtor as bigint), fromClerk: showUsd(args.fromClerk as bigint) });
   }
 
   private sayProblem(say: Say, who: string, { code, detail, values = {} }: Problem) {
@@ -558,23 +601,31 @@ export class Village extends EventEmitter {
     };
   }
 
-  /** Everything the page needs to check an agent's line by itself, without trusting this server's verdict. */
+  /** Everything the page needs to check a day by itself, without trusting this server's verdict: the whole table with every
+   * field of every ticket. Job records stay with the two agents, the table holds only their hashes. */
   async book(id: string) {
     const { market } = this;
     const { agent, account } = this.member(id);
     const day = this.round ? BigInt(this.round.day) : market.clerk.day;
-    const tree = this.draft?.tree;
     const onChain = this.round ? await market.ledger.round(day) : undefined;
     const statement = this.statement(id);
+    const list = new Map(market.clerk.list(day).map(x => [x.hash, x.ticket]));
     return {
       agent: id, account, day: Number(day),
       tickets: agent.tickets(day).map(({ ticket, hash }) => ({
-        hash, debtor: this.idOf(ticket.debtor), creditor: this.idOf(ticket.creditor), cents: centsOf(ticket.amount), seq: Number(ticket.seq),
+        hash, debtor: this.idOf(ticket.debtor), creditor: this.idOf(ticket.creditor), cents: centsOf(ticket.amount),
         job: this.jobs.find(j => j.hash === hash)?.kind,
-        index: tree?.indexOf(hash) ?? -1, proof: tree ? tree.proof(tree.indexOf(hash)) : [],
       })),
       statement: statement && {
-        root: statement.root, leaves: statement.leaves, net: centsOf(statement.net), payBy: Number(statement.payBy),
+        root: statement.root, net: centsOf(statement.net), payBy: Number(statement.payBy),
+        plan: statement.plan.map(p => ({ from: this.idOf(p.from), to: this.idOf(p.to), amount: p.amount.toString() })),
+        table: statement.rows.map(row => {
+          const ticket = list.get(row.ticket)!;
+          return {
+            hash: row.ticket, debtor: this.idOf(row.debtor), creditor: this.idOf(row.creditor), amount: row.amount.toString(),
+            seq: Number(ticket.seq), job: ticket.job,
+          };
+        }),
         line: { ...lineOf(statement), day: Number(statement.day), payBy: Number(statement.payBy), net: statement.net.toString() },
       },
       onChain: onChain && { root: onChain.root, tickets: onChain.tickets, open: onChain.open },

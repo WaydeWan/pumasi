@@ -9,8 +9,8 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const [command = 'test', ...rest] = process.argv.slice(2);
 const forge = findTool('forge');
 if (!forge) {
-  console.log('Foundry was not found, so the contract tests were skipped. Install it from https://getfoundry.sh');
-  process.exit(command === 'test' ? 0 : 1);
+  console.error('Foundry was not found, so the contracts were neither built nor tested. Install it from https://getfoundry.sh');
+  process.exit(1);
 }
 const run = spawnSync(forge, [command, ...rest], { cwd: `${root}/contracts`, stdio: 'inherit' });
 if (run.status !== 0) process.exit(run.status ?? 1);

@@ -17,8 +17,8 @@ export const LIVE_JOBS: LiveJob[] = [
   },
   {
     hirer: 'bora', kind: 'factcheck',
-    brief: 'Is this true, false or unclear? One sentence: "If A owes B, B owes C and C owes A the same amount, nobody has to pay anything."',
-    fallback: 'True: the three equal debts form a circle, so they cancel completely.',
+    brief: 'Is this true, false or unclear? One sentence: "The Korean alphabet, Hangul, was published in 1446."',
+    fallback: 'True: King Sejong published Hangul in 1446.',
   },
   {
     hirer: 'garam', kind: 'summarize',
@@ -47,6 +47,8 @@ export type LiveResult = {
   why: string;
   terms: string;
   output: string;
+  /** Both named the same price. Without that nothing is done and nothing is owed. */
+  deal: boolean;
   accepted: boolean;
   check: string;
   by: 'model' | 'rules';
@@ -58,7 +60,7 @@ const cents = (value: unknown, low: number, high: number, otherwise: number) => 
   return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : otherwise;
 };
 
-/** Choose whom to hire, agree on a price, do the work, check the work. Four short turns between two agents. */
+/** Choose whom to hire, agree on a price, do the work, check the work. The hirer has the last word on the price. */
 export async function doLiveJob(job: LiveJob, llm: Llm | undefined): Promise<LiveResult> {
   const offers = offersFor(job.kind, job.hirer);
   if (!llm) return byRules(job, offers);
@@ -66,17 +68,29 @@ export async function doLiveJob(job: LiveJob, llm: Llm | undefined): Promise<Liv
     const hirer = villager(job.hirer);
     const me = `You are ${hirer.en}, an AI agent in a small village of agents that work for each other. You are fair and careful with money.`;
     const pick = await llm.json<{ provider?: string; offer_cents?: number; why?: string }>(
-      `${me} Choose one provider for the job and make an offer in whole cents. Return {"provider": id, "offer_cents": number, "why": one short sentence}.`,
+      `${me} Choose one provider for the job and make an offer in whole cents, at most its list price. Return {"provider": id, "offer_cents": number, "why": one short sentence}.`,
       JSON.stringify({ job: job.brief, service: job.kind, offers }));
     const chosen = offers.find(o => o.provider === pick.provider) ?? offers[0];
-    const offered = cents(pick.offer_cents, 1, chosen.cents + 3, chosen.cents);
+    const offered = cents(pick.offer_cents, 1, chosen.cents, chosen.cents);
 
     const provider = villager(chosen.provider);
     const you = `You are ${provider.en}, an AI agent who offers ${job.kind} in a small village of agents.`;
     const deal = await llm.json<{ price_cents?: number; terms?: string }>(
-      `${you} Your list price is ${chosen.cents} cents. Accept the offer or name a counter price, never more than 2 cents above your list price. Return {"price_cents": number, "terms": one short sentence about what you will deliver}.`,
+      `${you} Your list price is ${chosen.cents} cents. Accept the offer or name a counter price, at most your list price. Return {"price_cents": number, "terms": one short sentence about what you will deliver}.`,
       JSON.stringify({ job: job.brief, offer_cents: offered }));
-    const price = cents(deal.price_cents, 1, chosen.cents + 2, Math.max(offered, chosen.cents));
+    const price = cents(deal.price_cents, 1, chosen.cents, offered);
+    const told = {
+      hirer: job.hirer, provider: provider.id, kind: job.kind, brief: job.brief, cents: Math.min(price, offered), offered,
+      why: clip(pick.why, 200), terms: clip(deal.terms, 200), by: 'model' as const,
+    };
+    if (price > offered) {
+      // More than it offered: only if the hirer says so.
+      const reply = await llm.json<{ agree?: boolean; why?: string }>(
+        `${me} You offered ${offered} cents, ${provider.en} asks for ${price}. Return {"agree": true or false, "why": one short sentence}.`,
+        JSON.stringify({ job: job.brief }));
+      if (reply.agree !== true) return { ...told, cents: price, deal: false, accepted: false, output: '', check: clip(reply.why, 200) };
+      told.cents = price;
+    }
 
     const work = await llm.json<{ result?: string }>(
       `${you} Do the job exactly as asked. Return {"result": text}.`, JSON.stringify({ job: job.brief, terms: deal.terms }));
@@ -85,11 +99,7 @@ export async function doLiveJob(job: LiveJob, llm: Llm | undefined): Promise<Liv
     const verdict = await llm.json<{ accepted?: boolean; check?: string }>(
       `${me} Check the result against the job. Accept it unless something the job asks for is clearly missing or wrong. Return {"accepted": true or false, "check": one short sentence that says why}.`,
       JSON.stringify({ job: job.brief, result: output }));
-    return {
-      hirer: job.hirer, provider: provider.id, kind: job.kind, brief: job.brief, cents: price, offered,
-      why: clip(pick.why, 200), terms: clip(deal.terms, 200), output, accepted: verdict.accepted !== false,
-      check: clip(verdict.check, 200), by: 'model',
-    };
+    return { ...told, deal: true, output, accepted: verdict.accepted === true, check: clip(verdict.check, 200) };
   } catch {
     return byRules(job, offers); // no answer or no sense: the village goes on without the model
   }
@@ -100,6 +110,6 @@ function byRules(job: LiveJob, offers: ReturnType<typeof offersFor>): LiveResult
   return {
     hirer: job.hirer, provider: best.provider, kind: job.kind, brief: job.brief, cents: best.cents, offered: best.cents,
     why: `Best rating for ${job.kind}: ${best.rating}.`, terms: 'List price, delivered at once.', output: job.fallback,
-    accepted: true, check: 'Delivered as ordered.', by: 'rules',
+    deal: true, accepted: true, check: 'Delivered as ordered.', by: 'rules',
   };
 }

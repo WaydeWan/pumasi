@@ -9,7 +9,7 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json; charset=utf-8', '.ico': 'image/x-icon',
 };
-const CHEATS: CheatKind[] = ['drop', 'inflate', 'overissue', 'silent', 'default', 'omit', 'recipient'];
+const CHEATS: CheatKind[] = ['drop', 'inflate', 'redirect', 'overissue', 'silent', 'recipient', 'default'];
 
 /** Serves the page and a small JSON API, on this machine only. */
 export async function serve(village: Village, port: number, day: { jobs: number; seed: number }): Promise<Server> {

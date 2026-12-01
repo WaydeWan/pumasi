@@ -22,7 +22,7 @@ const { values } = parseArgs({
 });
 const n = (name: keyof typeof values) => Number(values[name]);
 
-const anvil = await startAnvil({ port: n('chain') });
+const anvil = await startAnvil({ port: n('chain'), page: `http://127.0.0.1:${n('port')}` });
 const { chain, market } = await Village.found(anvil.url, 31337);
 const gateway = await startGateway({
   chain, token: market.token.address, executor: testAccount(EXECUTOR), appKey: demoKey('hsp app'), port: n('hsp'), network: 'hashkey-chain-local',
@@ -42,7 +42,7 @@ console.log(`
   Local chain   ${anvil.url} (anvil, nothing here has any value)
   Ledger        ${market.ledger.address}
   HSP           ${gateway.url} (local gateway with the eight tools of the official guide, not HashKey's server)
-  Agents        ${VILLAGERS.length}, thinking with ${llm ? llm.model : 'fixed rules (no OPENAI_API_KEY)'}
+  Agents        ${VILLAGERS.length}, thinking with ${llm ? `${llm.model}. The key is from ${llm.keyFrom}; PUMASI_NO_LLM=1 turns the model off` : 'fixed rules (no model key, or PUMASI_NO_LLM is set)'}
 
   Ctrl+C stops everything.
 `);

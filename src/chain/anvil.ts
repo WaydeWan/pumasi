@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -9,18 +10,28 @@ export function findTool(name: string): string | undefined {
   return places.filter(place => place !== undefined && place !== '').map(place => join(place!, file)).find(existsSync);
 }
 
+const answers = (port: number) => new Promise<boolean>(done => {
+  const socket = connect({ port, host: '127.0.0.1' });
+  socket.once('connect', () => { socket.destroy(); done(true); });
+  socket.once('error', () => done(false));
+});
+
 export type Anvil = { url: string; stop: () => Promise<void> };
 
-/** A private chain on this machine. Nothing here has any value. */
-export async function startAnvil({ port, accounts = 40, blockTime, chainId = 31337 }: {
+/** A private chain on this machine. Nothing here has any value. Web pages may not read it, except `page`, the origin of
+ * the demo's own page. (A browser does not ask before it opens a WebSocket, so this keeps out pages, not programs.) */
+export async function startAnvil({ port, accounts = 40, blockTime, chainId = 31337, page }: {
   port: number;
   accounts?: number;
   blockTime?: number;
   chainId?: number;
+  page?: string;
 }): Promise<Anvil> {
   const anvil = findTool('anvil');
   if (!anvil) throw new Error('anvil was not found. Install Foundry from https://getfoundry.sh and try again.');
+  if (await answers(port)) throw new Error(`port ${port} is already in use`);
   const args = ['--port', String(port), '--accounts', String(accounts), '--chain-id', String(chainId), '--silent'];
+  args.push(...(page ? ['--allow-origin', page] : ['--no-cors']));
   if (blockTime) args.push('--block-time', String(blockTime));
   const child: ChildProcess = spawn(anvil, args, { stdio: 'ignore' });
   const url = `http://127.0.0.1:${port}`;

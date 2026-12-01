@@ -1,4 +1,4 @@
-// The page checks an agent's line by itself: Keccak-256 and the sorted tree, without any library.
+// The page checks a day by itself: Keccak-256, the hash of every ticket, the sorted tree and the sums, without any library.
 
 const RC = [
   0x00000001, 0x00000000, 0x00008082, 0x00000000, 0x0000808a, 0x80000000, 0x80008000, 0x80000000, 0x0000808b, 0x00000000,
@@ -81,14 +81,20 @@ export function rootOf(leaves) {
   return level[0];
 }
 
-export function inTree(root, count, leaf, index, proof) {
-  let depth = 0;
-  while (2 ** depth < count) depth++;
-  if (index < 0 || index >= count || proof.length !== depth) return false;
-  let node = leaf;
-  for (let i = 0, at = index; i < proof.length; i++, at >>= 1) node = at & 1 ? pair(proof[i], node) : pair(node, proof[i]);
-  return node === root.toLowerCase();
-}
+const word = (hex) => hex.slice(2).toLowerCase().padStart(64, '0'); // an address or 32 bytes
+const num = (n) => BigInt(n).toString(16).padStart(64, '0');
+const hash = (...words) => toHex(keccak256(toBytes('0x' + words.join(''))));
+const named = (text) => toHex(keccak256(new TextEncoder().encode(text))).slice(2);
+const TICKET = named('Ticket(address debtor,address creditor,uint128 amount,uint64 day,uint64 seq,bytes32 job)');
+const DOMAIN = named('EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)');
+
+/** EIP-712, as the agents sign it. */
+export const domainOf = ({ id, ledger }) => hash(DOMAIN, named('Pumasi'), named('1'), num(id), word(ledger));
+export const ticketHash = (domain, day, { from, to, amount, seq, job }) =>
+  hash('1901', domain.slice(2), hash(TICKET, word(from), word(to), num(amount), num(day), num(seq), word(job)).slice(2));
+
+/** A row of the table as the ledger hashes it into its tree. */
+export const leafOf = ({ hash: ticket, from, to, amount }) => hash(word(ticket), word(from), word(to), num(amount));
 
 /** Asks the chain for a committed round, past the server: rounds(uint64) gives the root and the number of tickets first. */
 export async function readRound({ rpc, ledger }, day, ask = fetch) {
@@ -103,19 +109,38 @@ export async function readRound({ rpc, ledger }, day, ask = fetch) {
   return { root: '0x' + result.slice(2, 66), tickets: Number(BigInt('0x' + result.slice(66, 130))) };
 }
 
-/** The four checks an agent makes before it signs, repeated here on what the server sent and what the ledger holds. */
-export function checkBook(book) {
-  const { statement, onChain, tickets, agent } = book;
+/** What an agent checks before it signs, done again here on the whole day: every ticket's hash from its fields, the order of
+ * the table, its root against the one on the ledger, the agent's own tickets and everybody's sums. */
+export function checkBook(book, chain, accountOf) {
+  const { statement, onChain, tickets, agent, day } = book;
   if (!statement) return null;
-  const leaves = statement.leaves.map((x) => x.toLowerCase());
-  const root = rootOf(leaves);
+  const domain = domainOf(chain);
+  const rows = statement.table.map((row) => ({ ...row, hash: row.hash.toLowerCase(), from: accountOf(row.debtor), to: accountOf(row.creditor) }));
+  const root = rootOf(rows.map(leafOf));
+  const nets = new Map();
+  const add = (map, who, amount) => map.set(who, (map.get(who) ?? 0n) + amount);
+  for (const row of rows) {
+    add(nets, row.debtor, -BigInt(row.amount));
+    add(nets, row.creditor, BigInt(row.amount));
+  }
+  const paid = new Map();
+  for (const p of statement.plan) {
+    add(paid, p.from, -BigInt(p.amount));
+    add(paid, p.to, BigInt(p.amount));
+  }
+  const mine = new Map(tickets.map((x) => [x.hash.toLowerCase(), x]));
+  const same = (row, x) => x && x.debtor === row.debtor && x.creditor === row.creditor && BigInt(x.cents) * 10_000n === BigInt(row.amount);
+  const own = rows.filter((row) => same(row, mine.get(row.hash))).length;
+  const net = nets.get(agent) ?? 0n;
   return {
-    sorted: leaves.every((leaf, i) => i === 0 || leaves[i - 1] < leaf),
-    count: leaves.length,
-    root: root === statement.root.toLowerCase() && (!onChain || (onChain.root.toLowerCase() === root && onChain.tickets === leaves.length)),
+    count: rows.length,
+    hashes: rows.every((row) => ticketHash(domain, day, row) === row.hash),
+    sorted: rows.every((row, i) => i === 0 || rows[i - 1].hash < row.hash),
+    root: root === statement.root.toLowerCase() && (!onChain || (onChain.root.toLowerCase() === root && onChain.tickets === rows.length)),
     onLedger: Boolean(onChain),
-    proofs: tickets.filter((x) => inTree(root, leaves.length, x.hash.toLowerCase(), x.index, x.proof)).length,
-    net: tickets.reduce((sum, x) => sum + (x.creditor === agent ? x.cents : -x.cents), 0),
-    netOk: tickets.reduce((sum, x) => sum + (x.creditor === agent ? x.cents : -x.cents), 0) === statement.net,
+    own,
+    ownOk: own === tickets.length && rows.every((row) => row.debtor !== agent || mine.has(row.hash)),
+    net: Number(net / 10_000n),
+    netOk: net === BigInt(statement.net) * 10_000n && [...new Set([...nets.keys(), ...paid.keys()])].every((who) => (nets.get(who) ?? 0n) === (paid.get(who) ?? 0n)),
   };
 }
