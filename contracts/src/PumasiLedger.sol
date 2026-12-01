@@ -27,10 +27,11 @@ contract PayBox {
 /// @title PumasiLedger
 /// @notice Agents work for each other all day on signed job tickets. Once per market day the tickets are
 ///         netted against each other and only the differences are paid. This contract holds the agents'
-///         bonds, accepts a netted round only if every participant agreed to it (or its own signed
-///         tickets prove it), and makes sure every net debt is paid: by HSP, directly, or from the bond.
-/// @dev The clerk cannot move anybody's money. A participant owes something only if its own key signed
-///      either the line of the round or every ticket behind it. No owner, no upgrade, no arbitrary call.
+///         bonds, computes the netted round itself from the day's table of tickets, and makes sure every
+///         net debt is paid: by HSP, directly, or from the bond.
+/// @dev Every debt in the table is vouched for by its debtor, with one signature on its line or with the
+///      tickets it signed. Credits follow from the debts, so nobody can be credited by anybody else's word and
+///      the clerk cannot send money to anyone the debtors did not hire. No owner, no upgrade, no arbitrary call.
 contract PumasiLedger {
     // ------------------------------------------------------------------ types
     struct Ticket {
@@ -42,22 +43,21 @@ contract PumasiLedger {
         bytes32 job; // hash of the job: terms, result and acceptance
     }
 
-    /// @dev A ticket of a silent participant, shown in full and in tree order. The signatures are needed
-    ///      only where the silent participant is the debtor.
-    struct Shown {
-        Ticket ticket;
-        uint32 index; // position in the sorted tree
-        bytes32[] proof;
-        bytes debtorSig;
-        bytes stamp;
-    }
-
-    /// @dev A participant either signs its line (`sig`) or stays silent (`shown`).
+    /// @dev Everybody that owes or earns in a round. A debtor signs its line (`sig`) or its tickets are shown.
     struct Party {
         address agent;
-        int128 net; // positive: receives
         bytes sig;
-        Shown[] shown;
+    }
+
+    /// @dev What a ticket of a debtor without a line needs besides its row of the table: the rest of the ticket,
+    ///      the debtor's signature and the clerk's stamp, both compact (EIP-2098).
+    struct Shown {
+        uint64 seq;
+        bytes32 job;
+        bytes32 sigR;
+        bytes32 sigVs;
+        bytes32 stampR;
+        bytes32 stampVs;
     }
 
     struct Pay {
@@ -66,13 +66,33 @@ contract PumasiLedger {
         uint128 amount;
     }
 
-    /// @dev Proof that a leaf is not in a tree whose leaves are sorted: the two neighbours around the gap.
+    /// @dev One row of a round's table, and a leaf of its tree.
+    struct Row {
+        bytes32 ticket; // its hash; the rows are sorted by it
+        address debtor;
+        address creditor;
+        uint128 amount;
+    }
+
+    /// @dev Proof that a round did not count a ticket: the two rows around the place where it would be, or the
+    ///      row that has its hash but not its debtor, creditor and amount (then as `right`).
     struct Gap {
-        bytes32 left;
+        Row left;
         bytes32[] leftProof;
-        bytes32 right;
+        Row right;
         bytes32[] rightProof;
-        uint32 index; // index of `right`; 0 means the gap is before the first leaf
+        uint32 index; // index of `right`; 0 means the gap is before the first row
+    }
+
+    /// @dev What a round adds up to while its table is read.
+    struct Netting {
+        uint64 day;
+        address[] agents;
+        bool[] silent;
+        int256[] nets;
+        uint256[] forced; // shown tickets of each silent debtor
+        uint256 next; // next shown ticket
+        bytes32[] level; // leaves, padded with zeros to a power of two
     }
 
     enum Status {
@@ -90,10 +110,12 @@ contract PumasiLedger {
         uint64 oldSignerUntil;
         bool registered;
         bool suspended;
+        uint64 suspendedUntil; // earliest return after a default
         uint128 bond; // everything posted, including the part being withdrawn
         uint128 locked; // owed in open transfers
         uint128 leaving; // part of the bond being withdrawn
         uint64 leaveAt;
+        uint64 leaveDay; // the market day on which it was asked for
     }
 
     struct Round {
@@ -103,6 +125,7 @@ contract PumasiLedger {
         uint32 open;
         uint64 payBy;
         uint64 committedAt;
+        bool byClerk;
     }
 
     struct Transfer {
@@ -126,8 +149,14 @@ contract PumasiLedger {
     uint64 public constant MAX_PAY_WINDOW = 7 days;
     /// @notice Longer than the longest day plus the longest pay window, so a bond cannot leave mid-round.
     uint64 public constant LEAVE_DELAY = 14 days;
-    /// @notice If the clerk does not close a day for this long, agents holding two thirds of all bonds may.
+    /// @notice If the clerk does not close a day for this long, anybody may, with the signed and stamped tickets.
     uint64 public constant MAX_DAY = 3 days;
+    /// @notice A bond stays this long after the day on which its owner asked to leave was closed.
+    uint64 public constant CLAIM_TIME = 3 days;
+    /// @notice After a change of keys the old one may still sign a line this long, so that it cannot spoil a commit.
+    uint64 public constant KEY_GRACE = 10 minutes;
+    /// @notice A defaulted agent cannot return earlier than this.
+    uint64 public constant SUSPENSION = 7 days;
 
     bytes32 public constant TICKET_TYPEHASH = keccak256(
         "Ticket(address debtor,address creditor,uint128 amount,uint64 day,uint64 seq,bytes32 job)"
@@ -160,12 +189,8 @@ contract PumasiLedger {
     mapping(uint64 => Round) public rounds;
     mapping(uint64 => Transfer[]) private _transfers;
     mapping(uint64 => mapping(address => Bill)) public bills;
-    /// @notice What was counted for a silent participant: keccak256 of its ticket hashes in tree order.
-    mapping(uint64 => mapping(address => bytes32)) public shownHash;
-    /// @notice Ticket paid through claimOmitted or claimUncounted.
-    mapping(bytes32 => bool) public claimed;
-    /// @notice Who signed its line of a round. Everybody else keeps its claims against the clerk.
-    mapping(uint64 => mapping(address => bool)) public signedLine;
+    /// @notice How much of an uncounted ticket has been paid from bonds.
+    mapping(bytes32 => uint128) public claimed;
     /// @notice Money a recipient could not be sent (for example a blocked address).
     mapping(address => uint256) public owed;
 
@@ -182,7 +207,7 @@ contract PumasiLedger {
     event RoundCommitted(
         uint64 indexed day, bytes32 root, uint32 tickets, uint256 parties, uint256 transfers, uint256 total, uint64 payBy
     );
-    event Forced(uint64 indexed day, address indexed agent, uint256 tickets, int128 net);
+    event Forced(uint64 indexed day, address indexed agent, uint256 tickets, int256 net);
     event TransferOpened(uint64 indexed day, uint32 indexed index, address from, address to, uint128 amount);
     event BillOpened(uint64 indexed day, address indexed debtor, uint128 amount, address box);
     event TransferSettled(uint64 indexed day, uint32 indexed index, Status status);
@@ -204,7 +229,8 @@ contract PumasiLedger {
     error WrongDay();
     error NotAllowed();
     error NotSorted();
-    error BadTree();
+    error BadTable();
+    error BadTicket(uint256 row);
     error BadProof();
     error BadPlan();
     error BadNet(address agent);
@@ -214,7 +240,6 @@ contract PumasiLedger {
     error NotOpen();
     error NotPaid(uint256 got, uint256 needed);
     error ObligationsOpen();
-    error AlreadyCounted();
     error AlreadyClaimed();
     error NotSuspended();
     error TokenFailed();
@@ -269,12 +294,15 @@ contract PumasiLedger {
         if (amount > a.bond) revert BadAmount();
         a.leaving = amount;
         a.leaveAt = uint64(block.timestamp) + LEAVE_DELAY;
+        a.leaveDay = currentDay;
         emit LeaveRequested(msg.sender, amount, a.leaveAt);
     }
 
     function leave() external nonReentrant {
         Agent storage a = _agents[msg.sender];
         if (a.leaving == 0 || block.timestamp < a.leaveAt) revert TooEarly();
+        // Tickets of the day on which it asked may still be claimed for a while after that day was closed.
+        if (a.leaveDay == currentDay || block.timestamp < uint256(rounds[a.leaveDay].committedAt) + CLAIM_TIME) revert TooEarly();
         if (a.locked != 0) revert ObligationsOpen();
         uint128 amount = a.leaving < a.bond ? a.leaving : a.bond;
         a.leaving = 0;
@@ -285,7 +313,7 @@ contract PumasiLedger {
     }
 
     /// @notice The old key stays valid for tickets it already signed, so changing keys cannot void a debt.
-    ///         Lines and receipts are accepted from the new key only.
+    ///         Receipts are accepted from the new key only, lines from the old one for KEY_GRACE.
     function setSigner(address signer) external {
         Agent storage a = _agents[msg.sender];
         if (!a.registered) revert NotRegistered(msg.sender);
@@ -297,17 +325,18 @@ contract PumasiLedger {
         emit SignerChanged(msg.sender, signer);
     }
 
-    /// @notice A suspended agent returns once it owes nothing and has posted a bond again.
+    /// @notice A suspended agent returns after SUSPENSION, once it owes nothing and has posted a bond again.
     function reinstate() external {
         Agent storage a = _agents[msg.sender];
         if (!a.suspended) revert NotSuspended();
+        if (block.timestamp < a.suspendedUntil) revert TooEarly();
         if (a.locked != 0) revert ObligationsOpen();
         if (a.bond == 0) revert BadAmount();
         a.suspended = false;
         emit Reinstated(msg.sender);
     }
 
-    /// @notice The clerk's own bond backs its stamps. Anyone may add to it.
+    /// @notice The clerk's own bond backs the rounds it commits. Anyone may add to it.
     function fundClerkBond(uint128 amount) external nonReentrant {
         if (amount == 0) revert BadAmount();
         _pull(msg.sender, amount);
@@ -315,6 +344,7 @@ contract PumasiLedger {
         emit ClerkBond(clerkBond);
     }
 
+    /// @notice The clerk's bond can only leave if the clerk commits nothing for LEAVE_DELAY: a round voids the request.
     function requestClerkLeave(uint128 amount) external {
         if (msg.sender != clerk) revert NotAllowed();
         if (amount > clerkBond) revert BadAmount();
@@ -335,111 +365,151 @@ contract PumasiLedger {
     // ------------------------------------------------------------------ rounds
     /// @notice Commits the netted round of `day`. From here on the tickets are replaced by the net
     ///         transfers, and every one of them is covered by the debtor's locked bond.
-    /// @param root Merkle root over the ticket hashes, sorted ascending.
-    /// @param parties Participants, sorted by address. Each signed its line or is proved by its tickets.
-    /// @param plan The net transfers, sorted by payer and payee. They must add up to the participants' nets.
+    /// @param tickets Hashes of all tickets of the day, strictly ascending: no ticket can be in the list twice.
+    /// @param entries For each ticket: amount << 32 | debtor << 16 | creditor, the last two as places in `parties`.
+    /// @param parties Everybody in the table, sorted by address. A debtor signed its line or its tickets are shown.
+    /// @param shown The tickets of debtors that did not sign, in the order of the table.
+    /// @param plan The net transfers, sorted by payer and payee. They must add up to the nets of the table.
     function commitRound(
         uint64 day,
-        bytes32 root,
-        uint32 tickets,
         uint64 payBy,
+        bytes32[] calldata tickets,
+        uint256[] calldata entries,
         Party[] calldata parties,
+        Shown[] calldata shown,
         Pay[] calldata plan
     ) external nonReentrant {
         if (day != currentDay) revert WrongDay();
         if (payBy < block.timestamp + MIN_PAY_WINDOW || payBy > block.timestamp + MAX_PAY_WINDOW) revert BadDeadline();
-        if ((tickets == 0) != (root == bytes32(0)) || (tickets == 0 && plan.length != 0)) revert BadTree();
+        bool byClerk = msg.sender == clerk;
+        // The clerk left the day open for too long. Anybody may close it, but only with stamped tickets: a line
+        // alone could use up its signer's bond for tickets that no clerk has seen.
+        if (!byClerk && block.timestamp <= uint256(dayOpenedAt) + MAX_DAY) revert NotAllowed();
 
-        uint256 signedBond = _checkParties(day, root, tickets, payBy, hashPlan(plan), parties);
-        if (msg.sender != clerk) {
-            // The clerk left the day open for too long: agents holding two thirds of all bonds take over.
-            if (block.timestamp <= uint256(dayOpenedAt) + MAX_DAY) revert NotAllowed();
-            if (signedBond * 3 < uint256(totalBond) * 2) revert NotAllowed();
-        }
-        uint256 total = _openTransfers(day, parties, plan);
+        Netting memory n;
+        n.day = day;
+        _checkAgents(n, parties, byClerk);
+        bytes32 root = _checkTable(n, tickets, entries, shown);
+        _checkLines(n, root, uint32(tickets.length), payBy, hashPlan(plan), parties);
+        uint256 total = _openTransfers(n, plan);
 
         rounds[day] = Round({
             root: root,
-            tickets: tickets,
+            tickets: uint32(tickets.length),
             transfers: uint32(plan.length),
             open: uint32(plan.length),
             payBy: payBy,
-            committedAt: uint64(block.timestamp)
+            committedAt: uint64(block.timestamp),
+            byClerk: byClerk
         });
         currentDay = day + 1;
         dayOpenedAt = uint64(block.timestamp);
-        emit RoundCommitted(day, root, tickets, parties.length, plan.length, total, payBy);
+        if (byClerk) clerkLeaving = 0;
+        emit RoundCommitted(day, root, uint32(tickets.length), parties.length, plan.length, total, payBy);
         if (plan.length == 0) emit RoundCleared(day);
     }
 
-    function _checkParties(
-        uint64 day,
+    function _checkAgents(Netting memory n, Party[] calldata parties, bool byClerk) private view {
+        if (parties.length > type(uint16).max) revert BadTable();
+        n.agents = new address[](parties.length);
+        n.silent = new bool[](parties.length);
+        n.nets = new int256[](parties.length);
+        n.forced = new uint256[](parties.length);
+        address last;
+        for (uint256 i; i < parties.length; ++i) {
+            address agent = parties[i].agent;
+            if (agent <= last) revert NotSorted();
+            if (!_agents[agent].registered) revert NotRegistered(agent);
+            bool silent = parties[i].sig.length == 0;
+            if (!byClerk && !silent) revert NotAllowed();
+            n.silent[i] = silent;
+            n.agents[i] = last = agent;
+        }
+    }
+
+    /// @dev Nets the table and computes its root. Debts of silent agents need their signed and stamped ticket.
+    function _checkTable(
+        Netting memory n,
+        bytes32[] calldata tickets,
+        uint256[] calldata entries,
+        Shown[] calldata shown
+    ) private returns (bytes32 root) {
+        uint256 rows = tickets.length;
+        if (entries.length != rows || rows > type(uint32).max) revert BadTable();
+        uint256 size = 1;
+        while (size < rows) size <<= 1;
+        n.level = new bytes32[](size);
+        for (uint256 i; i < rows; ++i) {
+            if (i != 0 && tickets[i] <= tickets[i - 1]) revert NotSorted(); // no ticket twice
+            _addRow(n, i, tickets[i], entries[i], shown);
+        }
+        if (n.next != shown.length) revert BadTable();
+        for (uint256 i; i < n.agents.length; ++i) {
+            if (n.forced[i] != 0) emit Forced(n.day, n.agents[i], n.forced[i], n.nets[i]);
+        }
+        if (rows != 0) root = _rootOf(n.level);
+    }
+
+    function _addRow(Netting memory n, uint256 row, bytes32 ticket, uint256 entry, Shown[] calldata shown) private view {
+        uint256 d = uint16(entry >> 16);
+        uint256 c = uint16(entry);
+        uint128 amount = uint128(entry >> 32);
+        if (entry >> 160 != 0 || amount == 0 || d == c || d >= n.agents.length || c >= n.agents.length) revert BadTable();
+        n.nets[d] -= int256(uint256(amount));
+        n.nets[c] += int256(uint256(amount));
+        address debtor = n.agents[d];
+        address creditor = n.agents[c];
+        if (n.silent[d]) {
+            if (n.next == shown.length) revert BadTicket(row);
+            Shown calldata s = shown[n.next];
+            _checkShown(row, Ticket(debtor, creditor, amount, n.day, s.seq, s.job), ticket, s);
+            ++n.next;
+            ++n.forced[d];
+        }
+        n.level[row] = _leaf(ticket, debtor, creditor, amount);
+    }
+
+    function _checkShown(uint256 row, Ticket memory t, bytes32 hash, Shown calldata s) private view {
+        bytes32 h = _ticketHash(t);
+        if (h != hash) revert BadTicket(row);
+        if (!_signedBy(t.debtor, _recoverCompact(h, s.sigR, s.sigVs))) revert BadSignature(t.debtor);
+        if (_recoverCompact(_stampDigest(h), s.stampR, s.stampVs) != clerk) revert BadStamp();
+    }
+
+    function _checkLines(
+        Netting memory n,
         bytes32 root,
         uint32 tickets,
         uint64 payBy,
         bytes32 plan,
         Party[] calldata parties
-    ) private returns (uint256 signedBond) {
-        address last;
+    ) private view {
         for (uint256 i; i < parties.length; ++i) {
             Party calldata p = parties[i];
-            if (p.agent <= last) revert NotSorted();
-            last = p.agent;
+            if (p.sig.length == 0) continue;
+            bytes32 line = keccak256(abi.encode(LINE_TYPEHASH, n.day, root, tickets, payBy, plan, p.agent, n.nets[i]));
+            address signer = _recover(_digest(line), p.sig);
             Agent storage a = _agents[p.agent];
-            if (!a.registered) revert NotRegistered(p.agent);
-            if (p.sig.length != 0) {
-                bytes32 line =
-                    keccak256(abi.encode(LINE_TYPEHASH, day, root, tickets, payBy, plan, p.agent, p.net));
-                if (_recover(_digest(line), p.sig) != a.signer) revert BadSignature(p.agent);
-                signedBond += a.bond;
-                signedLine[day][p.agent] = true;
-            } else {
-                int128 net = _shownNet(p.agent, day, root, tickets, p.shown);
-                if (net != p.net) revert BadNet(p.agent);
-                emit Forced(day, p.agent, p.shown.length, net);
-            }
+            bool ok = signer == a.signer
+                || (signer == a.oldSigner && block.timestamp + LEAVE_DELAY < uint256(a.oldSignerUntil) + KEY_GRACE);
+            if (signer == address(0) || !ok) revert BadSignature(p.agent);
         }
     }
 
-    /// @dev A silent participant's net, computed from tickets its own key signed and the clerk stamped.
-    function _shownNet(address agent, uint64 day, bytes32 root, uint32 tickets, Shown[] calldata shown)
-        private
-        returns (int128 net)
-    {
-        bytes32[] memory hashes = new bytes32[](shown.length);
-        for (uint256 i; i < shown.length; ++i) {
-            Shown calldata s = shown[i];
-            if (s.ticket.day != day) revert WrongDay();
-            if (i != 0 && s.index <= shown[i - 1].index) revert NotSorted(); // no ticket twice
-            bytes32 h = ticketHash(s.ticket);
-            if (!_inTree(root, tickets, h, s.index, s.proof)) revert BadProof();
-            hashes[i] = h;
-            if (s.ticket.debtor == agent) {
-                _checkTicket(s.ticket, h, s.debtorSig, s.stamp);
-                net -= _signed(s.ticket.amount);
-            } else if (s.ticket.creditor == agent) {
-                net += _signed(s.ticket.amount);
-            } else {
-                revert BadNet(agent);
-            }
-        }
-        shownHash[day][agent] = keccak256(abi.encodePacked(hashes));
-    }
-
-    /// @dev Opens the transfers and locks the debtors' bonds. Every participant's payments must equal its net,
-    ///      so the nets add up to zero.
-    function _openTransfers(uint64 day, Party[] calldata parties, Pay[] calldata plan) private returns (uint256 total) {
-        int256[] memory sums = new int256[](parties.length);
+    /// @dev Opens the transfers and locks the debtors' bonds. Every participant's payments must equal its net.
+    function _openTransfers(Netting memory n, Pay[] calldata plan) private returns (uint256 total) {
+        uint64 day = n.day;
+        int256[] memory sums = new int256[](n.agents.length);
         for (uint256 i; i < plan.length; ++i) {
             Pay calldata p = plan[i];
             if (p.amount == 0 || p.amount > type(uint96).max || p.from == p.to) revert BadPlan();
             if (i != 0 && (p.from < plan[i - 1].from || (p.from == plan[i - 1].from && p.to <= plan[i - 1].to))) {
                 revert NotSorted();
             }
-            uint256 from = _find(parties, p.from);
-            uint256 to = _find(parties, p.to);
+            uint256 from = _find(n.agents, p.from);
+            uint256 to = _find(n.agents, p.to);
             // A debtor only pays and a creditor only receives, otherwise money would take a detour.
-            if (parties[from].net >= 0 || parties[to].net <= 0) revert BadPlan();
+            if (n.nets[from] >= 0 || n.nets[to] <= 0) revert BadPlan();
             sums[from] -= int256(uint256(p.amount));
             sums[to] += int256(uint256(p.amount));
             total += p.amount;
@@ -453,15 +523,16 @@ contract PumasiLedger {
             b.open += amount;
             bills[day][p.from] = b;
         }
-        for (uint256 i; i < parties.length; ++i) {
-            if (sums[i] != int256(parties[i].net)) revert BadNet(parties[i].agent);
+        for (uint256 i; i < sums.length; ++i) {
+            address agent = n.agents[i];
+            if (sums[i] != n.nets[i]) revert BadNet(agent);
             if (sums[i] >= 0) continue;
             uint256 needed = uint256(-sums[i]);
-            Agent storage a = _agents[parties[i].agent];
+            Agent storage a = _agents[agent];
             uint256 available = a.bond - a.locked;
-            if (needed > available) revert NotCovered(parties[i].agent, needed, available);
+            if (needed > available) revert NotCovered(agent, needed, available);
             a.locked += uint128(needed);
-            emit BillOpened(day, parties[i].agent, uint128(needed), payBox(day, parties[i].agent));
+            emit BillOpened(day, agent, uint128(needed), payBox(day, agent));
         }
     }
 
@@ -469,7 +540,7 @@ contract PumasiLedger {
     /// @notice Settles a debtor's bill once its money arrived in the pay box. Anyone may call it.
     function collect(uint64 day, address debtor) external nonReentrant {
         uint256 due = _openBill(day, debtor);
-        uint256 got = _pullBox(day, debtor);
+        uint256 got = _pullBox(day, debtor, true);
         if (got < due) revert NotPaid(got, due);
         _settleBill(day, debtor, Status.PaidBox);
         if (got > due) _send(debtor, got - due);
@@ -507,11 +578,12 @@ contract PumasiLedger {
     }
 
     /// @notice After the deadline the payees are paid from the debtor's bond and the debtor is suspended.
-    ///         Money that did reach the pay box counts first, so a payer who paid is never defaulted.
+    ///         Money that did reach the pay box counts first, so a payer who paid is never defaulted. A box that
+    ///         the token does not let empty cannot hold up the payees.
     function claimDefault(uint64 day, address debtor) external nonReentrant {
         uint256 due = _openBill(day, debtor);
         if (block.timestamp <= rounds[day].payBy) revert TooEarly();
-        uint256 got = _pullBox(day, debtor);
+        uint256 got = _pullBox(day, debtor, false);
         if (got >= due) {
             _settleBill(day, debtor, Status.PaidBox);
             if (got > due) _send(debtor, got - due);
@@ -522,6 +594,7 @@ contract PumasiLedger {
         a.bond -= shortfall;
         totalBond -= shortfall;
         a.suspended = true;
+        a.suspendedUntil = uint64(block.timestamp) + SUSPENSION;
         emit Suspended(debtor, day, shortfall);
         _settleBill(day, debtor, Status.Defaulted);
     }
@@ -529,7 +602,7 @@ contract PumasiLedger {
     /// @notice Money that reached a box with nothing left to pay goes back to the debtor.
     function sweepBox(uint64 day, address debtor) external nonReentrant {
         if (bills[day][debtor].open != 0) revert NotOpen();
-        uint256 got = _pullBox(day, debtor);
+        uint256 got = _pullBox(day, debtor, true);
         if (got == 0) revert BadAmount();
         emit BoxSwept(day, debtor, got);
         _send(debtor, got);
@@ -542,52 +615,28 @@ contract PumasiLedger {
         if (!_tryTransfer(recipient, amount)) revert TokenFailed();
     }
 
-    // ------------------------------------------------------------------ claims against a careless clerk
-    /// @notice A stamped ticket that the clerk left out of its round. The creditor is paid from the debtor's
-    ///         free bond and, if that is not enough, from the clerk's bond: the stamp is the clerk's guarantee.
-    /// @param debtorShown If the debtor did not sign its line: the ticket hashes that were counted for it.
-    function claimOmitted(
-        Ticket calldata t,
-        bytes calldata debtorSig,
-        bytes calldata stamp,
-        Gap calldata gap,
-        bytes32[] calldata debtorShown
-    ) external nonReentrant {
+    // ------------------------------------------------------------------ claims
+    /// @notice A stamped ticket that the round of its day did not count. The creditor is paid from the debtor's
+    ///         free bond and, if the clerk committed the round and that is not enough, from the clerk's bond.
+    ///         Whatever is still missing can be claimed again later.
+    function claimOmitted(Ticket calldata t, bytes calldata debtorSig, bytes calldata stamp, Gap calldata gap)
+        external
+        nonReentrant
+    {
         Round storage r = rounds[t.day];
         if (r.committedAt == 0) revert WrongDay();
         bytes32 h = ticketHash(t);
-        if (claimed[h]) revert AlreadyClaimed();
-        // A signer checked that the tree is sorted. For a silent debtor the counted tickets are compared instead.
-        if (!signedLine[t.day][t.debtor] && _wasShown(t.day, t.debtor, h, debtorShown)) revert AlreadyCounted();
-        _checkTicket(t, h, debtorSig, stamp);
-        _checkGap(r.root, r.tickets, h, gap);
-        claimed[h] = true;
+        uint128 due = t.amount - claimed[h];
+        if (due == 0) revert AlreadyClaimed();
+        if (!_signedBy(t.debtor, _recover(h, debtorSig))) revert BadSignature(t.debtor);
+        if (_recover(_stampDigest(h), stamp) != clerk) revert BadStamp();
+        _checkGap(r.root, r.tickets, h, t, gap);
 
-        _makeGood(t, h, _takeFreeBond(t.debtor, t.amount));
-    }
-
-    /// @notice A ticket inside the round that was not counted for a creditor who did not sign. If the debtor
-    ///         paid it through its net, the clerk's bond makes it good; if not, the debtor pays first.
-    function claimUncounted(
-        Ticket calldata t,
-        bytes calldata debtorSig,
-        bytes calldata stamp,
-        uint32 index,
-        bytes32[] calldata proof,
-        bytes32[] calldata creditorShown,
-        bytes32[] calldata debtorShown
-    ) external nonReentrant {
-        Round storage r = rounds[t.day];
-        bytes32 h = ticketHash(t);
-        if (r.committedAt == 0) revert WrongDay();
-        if (signedLine[t.day][t.creditor]) revert NotAllowed();
-        if (claimed[h]) revert AlreadyClaimed();
-        if (_wasShown(t.day, t.creditor, h, creditorShown)) revert AlreadyCounted();
-        _checkTicket(t, h, debtorSig, stamp);
-        if (!_inTree(r.root, r.tickets, h, index, proof)) revert BadProof();
-        claimed[h] = true;
-        bool debtorPaid = signedLine[t.day][t.debtor] || _wasShown(t.day, t.debtor, h, debtorShown);
-        _makeGood(t, h, debtorPaid ? 0 : _takeFreeBond(t.debtor, t.amount));
+        uint128 fromDebtor = _takeFreeBond(t.debtor, due);
+        uint128 fromClerk = r.byClerk ? _takeClerkBond(due - fromDebtor) : 0;
+        claimed[h] += fromDebtor + fromClerk;
+        emit OmissionPaid(t.day, h, t.creditor, fromDebtor, fromClerk);
+        _send(t.creditor, fromDebtor + fromClerk);
     }
 
     // ------------------------------------------------------------------ views
@@ -615,22 +664,21 @@ contract PumasiLedger {
     }
 
     function ticketHash(Ticket calldata t) public view returns (bytes32) {
-        return _digest(
-            keccak256(abi.encode(TICKET_TYPEHASH, t.debtor, t.creditor, t.amount, t.day, t.seq, t.job))
-        );
+        return _ticketHash(t);
     }
 
     function hashPlan(Pay[] calldata plan) public pure returns (bytes32) {
         return keccak256(abi.encode(plan));
     }
 
-    /// @notice The ticket is part of a committed round: it was replaced by bond-covered net transfers.
+    /// @notice The ticket was counted in a committed round: it was replaced by bond-covered net transfers.
     function isCommitted(Ticket calldata t, uint32 index, bytes32[] calldata proof) public view returns (bool) {
         Round storage r = rounds[t.day];
-        return r.committedAt != 0 && _inTree(r.root, r.tickets, ticketHash(t), index, proof);
+        bytes32 leaf = _leaf(ticketHash(t), t.debtor, t.creditor, t.amount);
+        return r.committedAt != 0 && _inTree(r.root, r.tickets, leaf, index, proof);
     }
 
-    /// @notice The ticket is part of a round whose transfers have all been settled.
+    /// @notice The ticket was counted in a round whose transfers have all been settled.
     function isCleared(Ticket calldata t, uint32 index, bytes32[] calldata proof) external view returns (bool) {
         return isCommitted(t, index, proof) && rounds[t.day].open == 0;
     }
@@ -642,28 +690,21 @@ contract PumasiLedger {
     }
 
     // ------------------------------------------------------------------ internals
-    function _checkTicket(Ticket calldata t, bytes32 h, bytes calldata debtorSig, bytes calldata stamp) private view {
-        Agent storage a = _agents[t.debtor];
-        address signer = _recover(h, debtorSig);
-        bool ok = signer == a.signer || (signer == a.oldSigner && block.timestamp < a.oldSignerUntil);
-        if (!ok || signer == address(0)) revert BadSignature(t.debtor);
-        if (_recover(_digest(keccak256(abi.encode(STAMP_TYPEHASH, h))), stamp) != clerk) revert BadStamp();
+    /// @dev The key of a ticket: the agent's own, or the one it had when it changed keys less than LEAVE_DELAY ago.
+    function _signedBy(address agent, address signer) private view returns (bool) {
+        Agent storage a = _agents[agent];
+        return signer != address(0)
+            && (signer == a.signer || (signer == a.oldSigner && block.timestamp < a.oldSignerUntil));
     }
 
-    /// @dev `list` must be exactly what the round counted for this agent; nothing was, if it was left out.
-    function _wasShown(uint64 day, address agent, bytes32 h, bytes32[] calldata list) private view returns (bool) {
-        bytes32 stored = shownHash[day][agent];
-        if (stored == bytes32(0) ? list.length != 0 : keccak256(abi.encodePacked(list)) != stored) revert BadProof();
-        for (uint256 i; i < list.length; ++i) {
-            if (list[i] == h) return true;
-        }
-        return false;
+    function _ticketHash(Ticket memory t) private view returns (bytes32) {
+        return _digest(
+            keccak256(abi.encode(TICKET_TYPEHASH, t.debtor, t.creditor, t.amount, t.day, t.seq, t.job))
+        );
     }
 
-    function _makeGood(Ticket calldata t, bytes32 h, uint128 fromDebtor) private {
-        uint128 fromClerk = _takeClerkBond(t.amount - fromDebtor);
-        emit OmissionPaid(t.day, h, t.creditor, fromDebtor, fromClerk);
-        _send(t.creditor, fromDebtor + fromClerk);
+    function _stampDigest(bytes32 ticket) private view returns (bytes32) {
+        return _digest(keccak256(abi.encode(STAMP_TYPEHASH, ticket)));
     }
 
     /// @dev Takes only what is not locked for a round, so a claim can never uncover a committed transfer.
@@ -722,7 +763,8 @@ contract PumasiLedger {
         );
     }
 
-    function _pullBox(uint64 day, address debtor) private returns (uint256) {
+    /// @param must Without it a box that cannot be emptied counts as empty.
+    function _pullBox(uint64 day, address debtor, bool must) private returns (uint256) {
         address box = payBox(day, debtor);
         if (box.code.length == 0) {
             // Nothing to fetch: do not deploy a box for it.
@@ -735,11 +777,38 @@ contract PumasiLedger {
             }
             if (made != box) revert BadBox();
         }
-        return PayBox(box).pull(token);
+        if (must) return PayBox(box).pull(token);
+        try PayBox(box).pull(token) returns (uint256 got) {
+            return got;
+        } catch {
+            return 0;
+        }
     }
 
-    /// @dev Leaves are ticket hashes in a tree padded with zeros to a power of two. The proof length is fixed
-    ///      by the number of leaves, so an inner node can never pass as a leaf.
+    function _leaf(bytes32 ticket, address debtor, address creditor, uint128 amount) private pure returns (bytes32) {
+        return keccak256(abi.encode(ticket, debtor, creditor, amount));
+    }
+
+    /// @dev Overwrites `level`, whose length is a power of two.
+    function _rootOf(bytes32[] memory level) private pure returns (bytes32) {
+        for (uint256 size = level.length >> 1; size != 0; size >>= 1) {
+            for (uint256 i; i < size; ++i) {
+                level[i] = _pair(level[2 * i], level[2 * i + 1]);
+            }
+        }
+        return level[0];
+    }
+
+    function _pair(bytes32 a, bytes32 b) private pure returns (bytes32 h) {
+        assembly ("memory-safe") {
+            mstore(0x00, a)
+            mstore(0x20, b)
+            h := keccak256(0x00, 0x40)
+        }
+    }
+
+    /// @dev Leaves are the rows of a table, in a tree padded with zeros to a power of two. The proof length is fixed
+    ///      by the number of rows, so an inner node can never pass as a leaf.
     function _inTree(bytes32 root, uint32 leaves, bytes32 leaf, uint32 index, bytes32[] calldata proof)
         private
         pure
@@ -749,7 +818,7 @@ contract PumasiLedger {
         bytes32 node = leaf;
         uint256 at = index;
         for (uint256 i; i < proof.length; ++i) {
-            node = at & 1 == 0 ? keccak256(abi.encodePacked(node, proof[i])) : keccak256(abi.encodePacked(proof[i], node));
+            node = at & 1 == 0 ? _pair(node, proof[i]) : _pair(proof[i], node);
             at >>= 1;
         }
         return node == root;
@@ -759,33 +828,44 @@ contract PumasiLedger {
         while ((uint256(1) << depth) < leaves) ++depth;
     }
 
-    function _checkGap(bytes32 root, uint32 leaves, bytes32 h, Gap calldata gap) private pure {
-        if (leaves == 0) return; // an empty round contains nothing
-        if (gap.index > leaves) revert BadProof();
-        if (gap.index > 0) {
-            if (gap.left >= h || !_inTree(root, leaves, gap.left, gap.index - 1, gap.leftProof)) revert BadProof();
+    function _rowInTree(bytes32 root, uint32 rows, Row calldata row, uint32 index, bytes32[] calldata proof)
+        private
+        pure
+        returns (bool)
+    {
+        return _inTree(root, rows, _leaf(row.ticket, row.debtor, row.creditor, row.amount), index, proof);
+    }
+
+    /// @dev The table has no row with this hash, or a row with this hash that is not this ticket.
+    function _checkGap(bytes32 root, uint32 rows, bytes32 h, Ticket calldata t, Gap calldata gap) private pure {
+        if (rows == 0) return; // an empty round counts nothing
+        if (gap.index > rows) revert BadProof();
+        if (gap.index < rows) {
+            if (!_rowInTree(root, rows, gap.right, gap.index, gap.rightProof)) revert BadProof();
+            if (gap.right.ticket == h) {
+                if (gap.right.debtor == t.debtor && gap.right.creditor == t.creditor && gap.right.amount == t.amount) {
+                    revert BadProof(); // counted
+                }
+                return;
+            }
+            if (gap.right.ticket < h) revert BadProof();
         }
-        if (gap.index < leaves) {
-            if (gap.right <= h || !_inTree(root, leaves, gap.right, gap.index, gap.rightProof)) revert BadProof();
+        if (gap.index > 0) {
+            if (gap.left.ticket >= h || !_rowInTree(root, rows, gap.left, gap.index - 1, gap.leftProof)) revert BadProof();
         }
     }
 
-    function _find(Party[] calldata parties, address agent) private pure returns (uint256) {
+    function _find(address[] memory agents, address agent) private pure returns (uint256) {
         uint256 lo;
-        uint256 hi = parties.length;
+        uint256 hi = agents.length;
         while (lo < hi) {
             uint256 mid = (lo + hi) / 2;
-            address at = parties[mid].agent;
+            address at = agents[mid];
             if (at == agent) return mid;
             if (at < agent) lo = mid + 1;
             else hi = mid;
         }
         revert BadPlan();
-    }
-
-    function _signed(uint128 amount) private pure returns (int128) {
-        if (amount > uint128(type(int128).max)) revert BadAmount();
-        return int128(amount);
     }
 
     function _digest(bytes32 structHash) private view returns (bytes32) {
@@ -798,6 +878,13 @@ contract PumasiLedger {
         bytes32 s = bytes32(sig[32:64]);
         if (uint256(s) > HALF_ORDER) return address(0);
         return ecrecover(digest, uint8(sig[64]), r, s);
+    }
+
+    /// @dev EIP-2098: the highest bit of `vs` is v - 27, the rest is s.
+    function _recoverCompact(bytes32 digest, bytes32 r, bytes32 vs) private pure returns (address) {
+        uint256 s = uint256(vs) & (type(uint256).max >> 1);
+        if (s > HALF_ORDER) return address(0);
+        return ecrecover(digest, uint8(uint256(vs) >> 255) + 27, r, bytes32(s));
     }
 
     function _pull(address from, uint256 amount) private {

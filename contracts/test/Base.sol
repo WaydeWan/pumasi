@@ -5,7 +5,7 @@ import {PumasiLedger} from "../src/PumasiLedger.sol";
 import {TestUSDC} from "../src/TestUSDC.sol";
 import {Assertions} from "./utils/Vm.sol";
 
-/// @dev Plays the clerk and the agents: builds sorted trees, lines, stamps and receipts the way the
+/// @dev Plays the clerk and the agents: builds tables, lines, stamps and receipts the way the
 ///      TypeScript code does.
 abstract contract Base is Assertions {
     uint256 internal constant CLERK_KEY = 0xC1E9;
@@ -20,7 +20,8 @@ abstract contract Base is Assertions {
     uint256[] internal signerKeys;
     address[] internal accounts;
 
-    bytes32[] internal leaves; // sorted tree of the round under construction
+    PumasiLedger.Ticket[] internal planted; // the table of the round under construction, sorted by hash
+    bytes32[] internal leaves; // its leaves
 
     function setUpLedger(uint256 agents, uint128 bond) internal {
         vm.warp(1_800_000_000);
@@ -80,18 +81,91 @@ abstract contract Base is Assertions {
         return signDigest(CLERK_KEY, digest(keccak256(abi.encode(ledger.STAMP_TYPEHASH(), ledger.ticketHash(t)))));
     }
 
-    // ------------------------------------------------------------------ tree
+    // ------------------------------------------------------------------ table and tree
     function plant(PumasiLedger.Ticket[] memory list) internal returns (bytes32 root) {
-        delete leaves;
         for (uint256 i; i < list.length; ++i) {
-            leaves.push(ledger.ticketHash(list[i]));
-        }
-        for (uint256 i; i < leaves.length; ++i) {
-            for (uint256 j = i + 1; j < leaves.length; ++j) {
-                if (leaves[i] > leaves[j]) (leaves[i], leaves[j]) = (leaves[j], leaves[i]);
+            for (uint256 j = i + 1; j < list.length; ++j) {
+                if (ledger.ticketHash(list[i]) > ledger.ticketHash(list[j])) (list[i], list[j]) = (list[j], list[i]);
             }
         }
+        delete planted;
+        delete leaves;
+        for (uint256 i; i < list.length; ++i) {
+            planted.push(list[i]);
+            leaves.push(leafOf(list[i]));
+        }
         return rootOf(leaves);
+    }
+
+    function leafOf(PumasiLedger.Ticket memory t) internal view returns (bytes32) {
+        return keccak256(abi.encode(ledger.ticketHash(t), t.debtor, t.creditor, t.amount));
+    }
+
+    function rowAt(uint256 i) internal view returns (PumasiLedger.Row memory) {
+        PumasiLedger.Ticket memory t = planted[i];
+        return PumasiLedger.Row(ledger.ticketHash(t), t.debtor, t.creditor, t.amount);
+    }
+
+    function hashes() internal view returns (bytes32[] memory list) {
+        list = new bytes32[](planted.length);
+        for (uint256 i; i < list.length; ++i) {
+            list[i] = ledger.ticketHash(planted[i]);
+        }
+    }
+
+    function place(PumasiLedger.Party[] memory list, address agent) internal pure returns (uint256) {
+        for (uint256 i; i < list.length; ++i) {
+            if (list[i].agent == agent) return i;
+        }
+        revert("not a party");
+    }
+
+    function entry(uint256 debtor, uint256 creditor, uint256 amount) internal pure returns (uint256) {
+        return (amount << 32) | (debtor << 16) | creditor;
+    }
+
+    function entriesFor(PumasiLedger.Party[] memory list) internal view returns (uint256[] memory entries) {
+        entries = new uint256[](planted.length);
+        for (uint256 i; i < entries.length; ++i) {
+            PumasiLedger.Ticket memory t = planted[i];
+            entries[i] = entry(place(list, t.debtor), place(list, t.creditor), t.amount);
+        }
+    }
+
+    /// @dev The tickets of every debtor without a line, as the clerk would show them.
+    function shownFor(PumasiLedger.Party[] memory list) internal view returns (PumasiLedger.Shown[] memory shown) {
+        PumasiLedger.Shown[] memory tmp = new PumasiLedger.Shown[](planted.length);
+        uint256 n;
+        for (uint256 i; i < planted.length; ++i) {
+            PumasiLedger.Ticket memory t = planted[i];
+            if (list[place(list, t.debtor)].sig.length == 0) tmp[n++] = show(t);
+        }
+        shown = new PumasiLedger.Shown[](n);
+        for (uint256 i; i < n; ++i) {
+            shown[i] = tmp[i];
+        }
+    }
+
+    function show(PumasiLedger.Ticket memory t) internal view returns (PumasiLedger.Shown memory) {
+        (bytes32 r, bytes32 vs) = compact(signTicket(indexOfAgent(t.debtor), t));
+        (bytes32 stampR, bytes32 stampVs) = compact(stampOf(t));
+        return PumasiLedger.Shown(t.seq, t.job, r, vs, stampR, stampVs);
+    }
+
+    function compact(bytes memory sig) internal pure returns (bytes32 r, bytes32 vs) {
+        bytes32 s;
+        assembly {
+            r := mload(add(sig, 0x20))
+            s := mload(add(sig, 0x40))
+        }
+        vs = bytes32(uint256(s) | (uint256(uint8(sig[64]) - 27) << 255));
+    }
+
+    function indexOfAgent(address agent) internal view returns (uint256) {
+        for (uint256 i; i < accounts.length; ++i) {
+            if (accounts[i] == agent) return i;
+        }
+        revert("unknown agent");
     }
 
     function rootOf(bytes32[] memory list) internal pure returns (bytes32) {
@@ -135,40 +209,18 @@ abstract contract Base is Assertions {
 
     function indexOf(PumasiLedger.Ticket memory t) internal view returns (uint32) {
         bytes32 h = ledger.ticketHash(t);
-        for (uint256 i; i < leaves.length; ++i) {
-            if (leaves[i] == h) return uint32(i);
+        for (uint256 i; i < planted.length; ++i) {
+            if (ledger.ticketHash(planted[i]) == h) return uint32(i);
         }
-        revert("ticket is not in the tree");
+        revert("ticket is not in the table");
     }
 
     function gapFor(bytes32 h) internal view returns (PumasiLedger.Gap memory gap) {
         uint256 at;
-        while (at < leaves.length && leaves[at] < h) ++at;
+        while (at < planted.length && ledger.ticketHash(planted[at]) < h) ++at;
         gap.index = uint32(at);
-        if (at > 0) (gap.left, gap.leftProof) = (leaves[at - 1], proofAt(at - 1));
-        if (at < leaves.length) (gap.right, gap.rightProof) = (leaves[at], proofAt(at));
-    }
-
-    function shown(PumasiLedger.Ticket memory t, uint256 debtor) internal view returns (PumasiLedger.Shown memory) {
-        uint32 at = indexOf(t);
-        return PumasiLedger.Shown(t, at, proofAt(at), signTicket(debtor, t), stampOf(t));
-    }
-
-    /// @dev Shown tickets go in tree order.
-    function inOrder(PumasiLedger.Shown[] memory list) internal pure returns (PumasiLedger.Shown[] memory) {
-        for (uint256 i; i < list.length; ++i) {
-            for (uint256 j = i + 1; j < list.length; ++j) {
-                if (list[i].index > list[j].index) (list[i], list[j]) = (list[j], list[i]);
-            }
-        }
-        return list;
-    }
-
-    function hashesOf(PumasiLedger.Shown[] memory list) internal view returns (bytes32[] memory hashes) {
-        hashes = new bytes32[](list.length);
-        for (uint256 i; i < list.length; ++i) {
-            hashes[i] = ledger.ticketHash(list[i].ticket);
-        }
+        if (at > 0) (gap.left, gap.leftProof) = (rowAt(at - 1), proofAt(at - 1));
+        if (at < planted.length) (gap.right, gap.rightProof) = (rowAt(at), proofAt(at));
     }
 
     // ------------------------------------------------------------------ lines and rounds
@@ -192,8 +244,8 @@ abstract contract Base is Assertions {
         return signDigest(signerKeys[agent], digest(h));
     }
 
-    function party(uint256 agent, int128 net, bytes memory sig) internal view returns (PumasiLedger.Party memory) {
-        return PumasiLedger.Party(accounts[agent], net, sig, new PumasiLedger.Shown[](0));
+    function party(uint256 agent, bytes memory sig) internal view returns (PumasiLedger.Party memory) {
+        return PumasiLedger.Party(accounts[agent], sig);
     }
 
     /// @dev Everybody signs. `nets` is indexed like `accounts`.
@@ -204,7 +256,7 @@ abstract contract Base is Assertions {
     {
         list = new PumasiLedger.Party[](nets.length);
         for (uint256 i; i < nets.length; ++i) {
-            list[i] = party(i, nets[i], line(i, nets[i], root, count, payBy, plan));
+            list[i] = party(i, line(i, nets[i], root, count, payBy, plan));
         }
     }
 
@@ -216,16 +268,30 @@ abstract contract Base is Assertions {
         return uint64(block.timestamp + 1 days);
     }
 
-    function commit(
-        bytes32 root,
-        uint32 count,
-        uint64 payBy,
-        PumasiLedger.Party[] memory list,
-        PumasiLedger.Pay[] memory plan
-    ) internal {
+    /// @dev The clerk commits the planted table. Tickets of debtors without a line are shown.
+    function commit(uint64 payBy, PumasiLedger.Party[] memory list, PumasiLedger.Pay[] memory plan) internal {
         uint64 day = ledger.currentDay();
+        (bytes32[] memory h, uint256[] memory e, PumasiLedger.Shown[] memory s) =
+            (hashes(), entriesFor(list), shownFor(list));
         vm.prank(clerk);
-        ledger.commitRound(day, root, count, payBy, list, plan);
+        ledger.commitRound(day, payBy, h, e, list, s, plan);
+    }
+
+    /// @dev A day that counts no ticket at all.
+    function commitEmpty() internal {
+        delete planted;
+        delete leaves;
+        commit(payBySoon(), new PumasiLedger.Party[](0), new PumasiLedger.Pay[](0));
+    }
+
+    /// @dev Nets of the planted table, indexed like `accounts`.
+    function netsOfTable() internal view returns (int128[] memory nets) {
+        nets = new int128[](accounts.length);
+        for (uint256 i; i < planted.length; ++i) {
+            PumasiLedger.Ticket memory t = planted[i];
+            nets[indexOfAgent(t.debtor)] -= int128(t.amount);
+            nets[indexOfAgent(t.creditor)] += int128(t.amount);
+        }
     }
 
     function receipt(uint256 payee, uint64 day, uint32 index, string memory id, bytes32 txHash)

@@ -90,21 +90,33 @@ contract Handler is Base {
 
         PumasiLedger.Pay[] memory plan = greedy(nets);
         // The tickets behind the nets: the plan itself, so that silent agents can be shown.
-        PumasiLedger.Ticket[] memory list = new PumasiLedger.Ticket[](plan.length + 1);
-        uint256[] memory debtor = new uint256[](plan.length + 1);
+        PumasiLedger.Ticket[] memory list = new PumasiLedger.Ticket[](plan.length);
+        uint256[] memory debtor = new uint256[](plan.length);
         for (uint256 i; i < plan.length; ++i) {
             debtor[i] = _index(plan[i].from);
             list[i] = ticket(debtor[i], _index(plan[i].to), plan[i].amount, uint64(i));
         }
-        list[plan.length] = ticket(0, 1, 1, 999); // one circle of dust, so the tree is never empty
-        list[plan.length].amount = 0;
         bytes32 root = plant(list);
-        uint64 by = payBySoon();
-        PumasiLedger.Party[] memory p = parties(nets, root, uint32(list.length), by, plan);
-        uint256 quiet = silentSeed % (2 * AGENTS);
-        if (quiet < AGENTS) _silence(p[quiet], quiet, list, debtor);
         uint64 day = ledger.currentDay();
-        commit(root, uint32(list.length), by, p, plan);
+        if (silentSeed % 5 == 0) {
+            // The clerk is gone, somebody closes the day with the tickets alone.
+            vm.warp(block.timestamp + 3 days + 1);
+            PumasiLedger.Party[] memory q = new PumasiLedger.Party[](AGENTS);
+            for (uint256 i; i < AGENTS; ++i) {
+                q[i] = party(i, "");
+            }
+            (bytes32[] memory h, uint256[] memory e, PumasiLedger.Shown[] memory sh) = (hashes(), entriesFor(q), shownFor(q));
+            uint64 soon = payBySoon();
+            vm.prank(address(0xBEEF));
+            ledger.commitRound(day, soon, h, e, q, sh, plan);
+        } else {
+            uint64 by = payBySoon();
+            PumasiLedger.Party[] memory p = parties(nets, root, uint32(list.length), by, plan);
+            for (uint256 i; i < AGENTS; ++i) {
+                if ((silentSeed >> (8 + i)) & 1 == 1) p[i].sig = "";
+            }
+            commit(by, p, plan);
+        }
         for (uint32 i; i < plan.length; ++i) {
             open.push(Open(day, i, debtor[i], _index(plan[i].to), plan[i].amount));
         }
@@ -149,7 +161,7 @@ contract Handler is Base {
     function default_(uint256 pick) public {
         if (open.length == 0) return;
         Open memory o = open[pick % open.length];
-        (,,,, uint64 payBy,) = ledger.rounds(o.day);
+        (,,,, uint64 payBy,,) = ledger.rounds(o.day);
         if (block.timestamp <= payBy) vm.warp(uint256(payBy) + 1);
         ledger.claimDefault(o.day, accounts[o.from]);
         _billDone(o.day, o.from);
@@ -164,14 +176,13 @@ contract Handler is Base {
         PumasiLedger.Ticket memory t = ticket(from, to, amount, uint64(5000 + omissions));
         bytes memory sig = signTicket(from, t);
         bytes memory stamp = stampOf(t);
-        delete leaves;
-        commit(bytes32(0), 0, payBySoon(), new PumasiLedger.Party[](0), new PumasiLedger.Pay[](0));
+        commitEmpty();
         uint256 free = _free(from);
         uint256 fromDebtor = amount < free ? amount : free;
         uint256 rest = amount - fromDebtor;
         uint256 fromClerk = rest < ledger.clerkBond() ? rest : ledger.clerkBond();
         PumasiLedger.Gap memory gap;
-        ledger.claimOmitted(t, sig, stamp, gap, new bytes32[](0));
+        ledger.claimOmitted(t, sig, stamp, gap);
         expected[from] -= int256(fromDebtor);
         expected[to] += int256(fromDebtor + fromClerk);
         expectedClerk -= int256(fromClerk);
@@ -191,12 +202,14 @@ contract Handler is Base {
     }
 
     function leave(uint256 i) public {
+        commitEmpty();
         vm.warp(block.timestamp + 15 days);
         vm.prank(accounts[i % AGENTS]);
         ledger.leave();
     }
 
     function comeBack(uint256 i) public {
+        vm.warp(block.timestamp + 7 days);
         vm.prank(accounts[i % AGENTS]);
         ledger.reinstate();
     }
@@ -212,27 +225,6 @@ contract Handler is Base {
             if (accounts[i] == a) return i;
         }
         revert("unknown");
-    }
-
-    function _silence(
-        PumasiLedger.Party memory p,
-        uint256 who,
-        PumasiLedger.Ticket[] memory list,
-        uint256[] memory debtor
-    ) private view {
-        uint256 n;
-        for (uint256 i; i < list.length; ++i) {
-            if (list[i].debtor == accounts[who] || list[i].creditor == accounts[who]) ++n;
-        }
-        p.sig = "";
-        p.shown = new PumasiLedger.Shown[](n);
-        n = 0;
-        for (uint256 i; i < list.length; ++i) {
-            if (list[i].debtor == accounts[who] || list[i].creditor == accounts[who]) {
-                p.shown[n++] = shown(list[i], debtor[i]);
-            }
-        }
-        p.shown = inOrder(p.shown);
     }
 
     function _billDone(uint64 day, uint256 from) private {
@@ -274,7 +266,7 @@ contract PumasiLedgerInvariants is Base {
         targets[0] = address(handler);
     }
 
-    /// The ledger holds exactly the bonds. It never keeps, loses or creates money.
+    /// The ledger holds the bonds, and nothing else unless the token refuses a recipient (see `owed`).
     function invariant_holdsExactlyTheBonds() public view {
         assertEq(
             usdc.balanceOf(address(ledger)), uint256(ledger.totalBond()) + ledger.clerkBond(), "balance = bonds"
