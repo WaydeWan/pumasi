@@ -176,7 +176,9 @@ export class PumasiAgent {
   /** Takes in the tickets that come with the statement, then checks the statement against everything it knows. */
   async review(statement: Statement, now: bigint): Promise<Problem[]> {
     if (!sameAddress(statement.agent, this.account)) return [{ code: 'wrong-net', detail: 'this statement is for somebody else' }];
-    for (const handed of statement.tickets) await this.take(handed).catch(() => {}); // an invalid one proves nothing
+    for (const handed of statement.tickets) {
+      if (!this.book.has(hashTicket(this.domain, handed.ticket))) await this.take(handed).catch(() => {}); // an invalid one proves nothing
+    }
     return checkStatement({ ...statement, agent: this.account }, {
       held: this.tickets(), signed: new Set(this.signed.keys()), day: await this.currentDay(), now,
     });

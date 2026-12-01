@@ -8,12 +8,14 @@
    "jobs": 150,
    "pairPayments": 19.97,
    "bilateralPayments": 9.855,
+   "clearings": 1,
    "payments": 2.475,
    "grossUsd": 9.7065,
    "bilateralMovedUsd": 2.2652,
    "movedUsd": 1.1007500000000001,
    "cashUsd": 2.07995,
-   "bondUsd": 9.7065
+   "bondUsd": 9.7065,
+   "channelsUsd": 9.7065
   },
   {
    "graph": "village",
@@ -21,12 +23,14 @@
    "jobs": 300,
    "pairPayments": 39.96,
    "bilateralPayments": 28.855,
+   "clearings": 1,
    "payments": 4.785,
    "grossUsd": 19.43555,
    "bilateralMovedUsd": 11.34405,
    "movedUsd": 2.65925,
    "cashUsd": 4.4552,
-   "bondUsd": 19.43555
+   "bondUsd": 19.43555,
+   "channelsUsd": 19.43555
   },
   {
    "graph": "village",
@@ -34,12 +38,14 @@
    "jobs": 600,
    "pairPayments": 79.955,
    "bilateralPayments": 70.815,
-   "payments": 10.45,
+   "clearings": 2,
+   "payments": 20.485,
    "grossUsd": 38.9894,
    "bilateralMovedUsd": 32.2064,
-   "movedUsd": 6.169700000000001,
+   "movedUsd": 7.60795,
    "cashUsd": 9.487,
-   "bondUsd": 38.9894
+   "bondUsd": 22.65535,
+   "channelsUsd": 38.9894
   },
   {
    "graph": "village",
@@ -47,12 +53,14 @@
    "jobs": 1500,
    "pairPayments": 199.895,
    "bilateralPayments": 190.735,
-   "payments": 25.155,
+   "clearings": 4,
+   "payments": 99.62,
    "grossUsd": 97.49095,
    "bilateralMovedUsd": 90.71535,
-   "movedUsd": 12.6121,
+   "movedUsd": 23.2444,
    "cashUsd": 21.765050000000002,
-   "bondUsd": 97.49095
+   "bondUsd": 35.07255,
+   "channelsUsd": 97.49095
   },
   {
    "graph": "village",
@@ -60,12 +68,14 @@
    "jobs": 3000,
    "pairPayments": 399.82,
    "bilateralPayments": 389.695,
-   "payments": 49.795,
+   "clearings": 9,
+   "payments": 441.275,
    "grossUsd": 195.1187,
    "bilateralMovedUsd": 187.793,
-   "movedUsd": 24.222199999999997,
+   "movedUsd": 68.1446,
    "cashUsd": 42.8688,
-   "bondUsd": 195.1187
+   "bondUsd": 43.814949999999996,
+   "channelsUsd": 195.1187
   },
   {
    "graph": "random",
@@ -73,12 +83,14 @@
    "jobs": 150,
    "pairPayments": 19.97,
    "bilateralPayments": 9.85,
+   "clearings": 1,
    "payments": 2.5,
    "grossUsd": 9.7065,
    "bilateralMovedUsd": 2.2766,
    "movedUsd": 1.14385,
    "cashUsd": 2.1098,
-   "bondUsd": 9.7065
+   "bondUsd": 9.7065,
+   "channelsUsd": 9.7065
   },
   {
    "graph": "random",
@@ -86,12 +98,14 @@
    "jobs": 300,
    "pairPayments": 87.005,
    "bilateralPayments": 44.115,
+   "clearings": 1,
    "payments": 4.995,
    "grossUsd": 19.43555,
    "bilateralMovedUsd": 6.735449999999999,
    "movedUsd": 2.25395,
    "cashUsd": 4.162850000000001,
-   "bondUsd": 19.43555
+   "bondUsd": 19.43555,
+   "channelsUsd": 19.43555
   },
   {
    "graph": "random",
@@ -99,12 +113,14 @@
    "jobs": 600,
    "pairPayments": 301.965,
    "bilateralPayments": 177.46,
-   "payments": 9.915,
+   "clearings": 2,
+   "payments": 19.74,
    "grossUsd": 38.9894,
    "bilateralMovedUsd": 19.1052,
-   "movedUsd": 4.5225,
+   "movedUsd": 6.41455,
    "cashUsd": 8.3048,
-   "bondUsd": 38.9894
+   "bondUsd": 22.65535,
+   "channelsUsd": 38.9894
   },
   {
    "graph": "random",
@@ -112,12 +128,14 @@
    "jobs": 1500,
    "pairPayments": 1121.775,
    "bilateralPayments": 850.26,
-   "payments": 24.695,
+   "clearings": 4,
+   "payments": 98.365,
    "grossUsd": 97.49095,
    "bilateralMovedUsd": 68.54275,
-   "movedUsd": 11.369549999999998,
+   "movedUsd": 22.61965,
    "cashUsd": 20.9833,
-   "bondUsd": 97.49095
+   "bondUsd": 35.07255,
+   "channelsUsd": 97.49095
   },
   {
    "graph": "random",
@@ -125,12 +143,14 @@
    "jobs": 3000,
    "pairPayments": 2586.985,
    "bilateralPayments": 2223.68,
-   "payments": 49.815,
+   "clearings": 9,
+   "payments": 440.445,
    "grossUsd": 195.1187,
    "bilateralMovedUsd": 161.002,
-   "movedUsd": 23.0335,
+   "movedUsd": 67.72890000000001,
    "cashUsd": 42.087700000000005,
-   "bondUsd": 195.1187
+   "bondUsd": 43.814949999999996,
+   "channelsUsd": 195.1187
   },
   {
    "graph": "ring",
@@ -138,12 +158,14 @@
    "jobs": 150,
    "pairPayments": 16.62,
    "bilateralPayments": 9.64,
+   "clearings": 1,
    "payments": 2.465,
    "grossUsd": 9.72045,
    "bilateralMovedUsd": 8.31155,
    "movedUsd": 1.1360999999999999,
    "cashUsd": 2.11385,
-   "bondUsd": 9.72045
+   "bondUsd": 9.72045,
+   "channelsUsd": 9.72045
   },
   {
    "graph": "ring",
@@ -151,12 +173,14 @@
    "jobs": 300,
    "pairPayments": 48.84,
    "bilateralPayments": 35.065,
+   "clearings": 1,
    "payments": 5.055,
    "grossUsd": 19.4776,
    "bilateralMovedUsd": 17.6545,
    "movedUsd": 2.31765,
    "cashUsd": 4.2093,
-   "bondUsd": 19.4776
+   "bondUsd": 19.4776,
+   "channelsUsd": 19.4776
   },
   {
    "graph": "ring",
@@ -164,12 +188,14 @@
    "jobs": 600,
    "pairPayments": 117.44,
    "bilateralPayments": 98.97,
-   "payments": 9.885,
+   "clearings": 2,
+   "payments": 19.86,
    "grossUsd": 38.9475,
    "bilateralMovedUsd": 36.891799999999996,
-   "movedUsd": 4.470899999999999,
+   "movedUsd": 6.3279499999999995,
    "cashUsd": 8.32555,
-   "bondUsd": 38.9475
+   "bondUsd": 22.654899999999998,
+   "channelsUsd": 38.9475
   },
   {
    "graph": "ring",
@@ -177,12 +203,14 @@
    "jobs": 1500,
    "pairPayments": 327.345,
    "bilateralPayments": 304.775,
-   "payments": 25.1,
+   "clearings": 4,
+   "payments": 98.135,
    "grossUsd": 97.46979999999999,
    "bilateralMovedUsd": 95.17299999999999,
-   "movedUsd": 11.35995,
+   "movedUsd": 22.52755,
    "cashUsd": 20.937199999999997,
-   "bondUsd": 97.46979999999999
+   "bondUsd": 35.052800000000005,
+   "channelsUsd": 97.46979999999999
   },
   {
    "graph": "ring",
@@ -190,12 +218,14 @@
    "jobs": 3000,
    "pairPayments": 675.91,
    "bilateralPayments": 651.695,
-   "payments": 49.53,
+   "clearings": 9,
+   "payments": 439.3,
    "grossUsd": 194.97955000000002,
    "bilateralMovedUsd": 192.66475,
-   "movedUsd": 22.6391,
+   "movedUsd": 67.14425,
    "cashUsd": 41.6629,
-   "bondUsd": 194.97955000000002
+   "bondUsd": 43.632299999999994,
+   "channelsUsd": 194.97955000000002
   },
   {
    "graph": "stars",
@@ -203,12 +233,14 @@
    "jobs": 150,
    "pairPayments": 19.43,
    "bilateralPayments": 9.89,
+   "clearings": 1,
    "payments": 3.645,
    "grossUsd": 9.75795,
    "bilateralMovedUsd": 4.2185500000000005,
    "movedUsd": 3.2958,
    "cashUsd": 3.765,
-   "bondUsd": 9.75795
+   "bondUsd": 9.75795,
+   "channelsUsd": 9.75795
   },
   {
    "graph": "stars",
@@ -216,12 +248,14 @@
    "jobs": 300,
    "pairPayments": 75.615,
    "bilateralPayments": 42.895,
+   "clearings": 1,
    "payments": 7.655,
    "grossUsd": 19.4881,
    "bilateralMovedUsd": 11.1025,
    "movedUsd": 7.369149999999999,
    "cashUsd": 8.3438,
-   "bondUsd": 19.4881
+   "bondUsd": 19.4881,
+   "channelsUsd": 19.4881
   },
   {
    "graph": "stars",
@@ -229,12 +263,14 @@
    "jobs": 600,
    "pairPayments": 235.785,
    "bilateralPayments": 158.67,
-   "payments": 15.535,
+   "clearings": 2,
+   "payments": 29.57,
    "grossUsd": 38.935,
    "bilateralMovedUsd": 26.6706,
-   "movedUsd": 15.32125,
+   "movedUsd": 15.88935,
    "cashUsd": 17.21275,
-   "bondUsd": 38.935
+   "bondUsd": 22.6336,
+   "channelsUsd": 38.935
   },
   {
    "graph": "stars",
@@ -242,12 +278,14 @@
    "jobs": 1500,
    "pairPayments": 852.84,
    "bilateralPayments": 693.015,
-   "payments": 38.825,
+   "clearings": 4,
+   "payments": 138.76,
    "grossUsd": 97.42540000000001,
    "bilateralMovedUsd": 78.6544,
-   "movedUsd": 38.6238,
+   "movedUsd": 43.29415,
    "cashUsd": 43.333800000000004,
-   "bondUsd": 97.42540000000001
+   "bondUsd": 35.02065,
+   "channelsUsd": 97.42540000000001
   },
   {
    "graph": "stars",
@@ -255,12 +293,14 @@
    "jobs": 3000,
    "pairPayments": 2026.705,
    "bilateralPayments": 1804.49,
-   "payments": 77.55,
+   "clearings": 9,
+   "payments": 567.6,
    "grossUsd": 195.0241,
    "bilateralMovedUsd": 171.8019,
-   "movedUsd": 77.9128,
+   "movedUsd": 100.766,
    "cashUsd": 87.42565,
-   "bondUsd": 195.0241
+   "bondUsd": 43.711800000000004,
+   "channelsUsd": 195.0241
   },
   {
    "graph": "layers",
@@ -268,12 +308,14 @@
    "jobs": 150,
    "pairPayments": 4,
    "bilateralPayments": 4,
+   "clearings": 1,
    "payments": 2.915,
    "grossUsd": 9.73665,
    "bilateralMovedUsd": 9.73665,
    "movedUsd": 3.81375,
    "cashUsd": 4.3171,
-   "bondUsd": 9.73665
+   "bondUsd": 9.73665,
+   "channelsUsd": 9.73665
   },
   {
    "graph": "layers",
@@ -281,12 +323,14 @@
    "jobs": 300,
    "pairPayments": 19.995,
    "bilateralPayments": 19.995,
+   "clearings": 1,
    "payments": 6.405,
    "grossUsd": 19.4681,
    "bilateralMovedUsd": 19.4681,
    "movedUsd": 7.71745,
    "cashUsd": 8.8573,
-   "bondUsd": 19.4681
+   "bondUsd": 19.4681,
+   "channelsUsd": 19.4681
   },
   {
    "graph": "layers",
@@ -294,12 +338,14 @@
    "jobs": 600,
    "pairPayments": 80.52,
    "bilateralPayments": 80.52,
-   "payments": 13.79,
+   "clearings": 2,
+   "payments": 27.74,
    "grossUsd": 38.9798,
    "bilateralMovedUsd": 38.9798,
-   "movedUsd": 15.55305,
+   "movedUsd": 16.6709,
    "cashUsd": 17.785,
-   "bondUsd": 38.9798
+   "bondUsd": 22.508249999999997,
+   "channelsUsd": 38.9798
   },
   {
    "graph": "layers",
@@ -307,12 +353,14 @@
    "jobs": 1500,
    "pairPayments": 425.155,
    "bilateralPayments": 425.155,
-   "payments": 36.34,
+   "clearings": 4,
+   "payments": 144.92,
    "grossUsd": 97.5191,
    "bilateralMovedUsd": 97.5191,
-   "movedUsd": 39.0751,
+   "movedUsd": 45.460649999999994,
    "cashUsd": 44.693450000000006,
-   "bondUsd": 97.5191
+   "bondUsd": 34.7937,
+   "channelsUsd": 97.5191
   },
   {
    "graph": "layers",
@@ -320,12 +368,14 @@
    "jobs": 3000,
    "pairPayments": 1231.25,
    "bilateralPayments": 1231.25,
-   "payments": 73.785,
+   "clearings": 9,
+   "payments": 616.18,
    "grossUsd": 194.97639999999998,
    "bilateralMovedUsd": 194.97639999999998,
-   "movedUsd": 77.99505,
+   "movedUsd": 103.83879999999999,
    "cashUsd": 89.17530000000001,
-   "bondUsd": 194.97639999999998
+   "bondUsd": 43.2219,
+   "channelsUsd": 194.97639999999998
   },
   {
    "graph": "one seller",
@@ -333,12 +383,14 @@
    "jobs": 150,
    "pairPayments": 4,
    "bilateralPayments": 4,
+   "clearings": 1,
    "payments": 4,
    "grossUsd": 9.71365,
    "bilateralMovedUsd": 9.71365,
    "movedUsd": 9.71365,
    "cashUsd": 9.71365,
-   "bondUsd": 9.71365
+   "bondUsd": 9.71365,
+   "channelsUsd": 9.71365
   },
   {
    "graph": "one seller",
@@ -346,12 +398,14 @@
    "jobs": 300,
    "pairPayments": 9,
    "bilateralPayments": 9,
+   "clearings": 1,
    "payments": 9,
    "grossUsd": 19.4813,
    "bilateralMovedUsd": 19.4813,
    "movedUsd": 19.4813,
    "cashUsd": 19.4813,
-   "bondUsd": 19.4813
+   "bondUsd": 19.4813,
+   "channelsUsd": 19.4813
   },
   {
    "graph": "one seller",
@@ -359,12 +413,14 @@
    "jobs": 600,
    "pairPayments": 19,
    "bilateralPayments": 19,
-   "payments": 19,
+   "clearings": 2,
+   "payments": 38,
    "grossUsd": 39.05465,
    "bilateralMovedUsd": 39.05465,
    "movedUsd": 39.05465,
    "cashUsd": 39.05465,
-   "bondUsd": 39.05465
+   "bondUsd": 22.5646,
+   "channelsUsd": 39.05465
   },
   {
    "graph": "one seller",
@@ -372,12 +428,14 @@
    "jobs": 1500,
    "pairPayments": 49,
    "bilateralPayments": 49,
-   "payments": 49,
+   "clearings": 4,
+   "payments": 195.915,
    "grossUsd": 97.5324,
    "bilateralMovedUsd": 97.5324,
    "movedUsd": 97.5324,
    "cashUsd": 97.5324,
-   "bondUsd": 97.5324
+   "bondUsd": 34.9681,
+   "channelsUsd": 97.5324
   },
   {
    "graph": "one seller",
@@ -385,12 +443,14 @@
    "jobs": 3000,
    "pairPayments": 99,
    "bilateralPayments": 99,
-   "payments": 99,
+   "clearings": 9,
+   "payments": 860.81,
    "grossUsd": 194.9505,
    "bilateralMovedUsd": 194.9505,
    "movedUsd": 194.9505,
    "cashUsd": 194.9505,
-   "bondUsd": 194.9505
+   "bondUsd": 43.5653,
+   "channelsUsd": 194.9505
   }
  ],
  "gas": [
@@ -399,7 +459,7 @@
    "tickets": 50,
    "transfers": 4,
    "payers": 2,
-   "commit": 690274,
+   "commit": 690262,
    "collect": 148160,
    "receipt": 47541,
    "silent": 816549,
@@ -441,10 +501,10 @@
    "tickets": 400,
    "transfers": 30,
    "payers": 20,
-   "commit": 4913199,
+   "commit": 4913115,
    "collect": 135973,
    "receipt": 47542,
-   "silent": 5003643,
+   "silent": 5003559,
    "silentTickets": 7,
    "allSilent": 10532522,
    "bytes": 37828,

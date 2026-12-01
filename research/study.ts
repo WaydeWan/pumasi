@@ -72,10 +72,14 @@ function day(graph: Graph, n: number, seed: number): Job[] {
   });
 }
 
+/** How many tickets one clearing takes: the round must fit into a transaction even if nobody signs. */
+function most(agents: number): number {
+  let tickets = 0;
+  while (worstBytes(tickets + 1, agents) <= MAX_BYTES) tickets++;
+  return tickets;
+}
+
 function measure(jobs: Job[], n: number) {
-  const tickets = jobs.map(j => ({ debtor: address(j.hirer), creditor: address(j.provider), amount: BigInt(j.cents) }));
-  const nets = netAll(tickets);
-  const plan = settlementPlan(nets);
   const gross = jobs.reduce((s, j) => s + j.cents, 0);
   const pairs = new Set(jobs.map(j => `${j.hirer}>${j.provider}`));
   const both = new Map<string, number>();
@@ -84,11 +88,24 @@ function measure(jobs: Job[], n: number) {
     both.set(`${a}/${b}`, (both.get(`${a}/${b}`) ?? 0) + (j.hirer === a ? j.cents : -j.cents));
   }
   const bilateral = [...both.values()].filter(x => x !== 0);
-  const payers = new Set(plan.map(p => p.from)).size;
 
-  // Cash: the deepest an agent is in the red during the day is the working capital for paying every job at once.
-  // The clerk of Pumasi counts orders, not nets, so the bonds have to cover the whole day's orders. Prepaid channels
-  // lock the same sum, split up by pair.
+  // Pumasi clears as often as the day needs. Its bonds have to cover the orders between two clearings, because the clerk
+  // counts orders and not nets; prepaid channels lock the whole day's orders, split up by pair.
+  const clearings = Math.ceil(jobs.length / most(n));
+  const bond = new Array<number>(n).fill(0);
+  let payments = 0;
+  let moved = 0;
+  for (let k = 0; k < clearings; k++) {
+    const part = jobs.slice(Math.floor((k * jobs.length) / clearings), Math.floor(((k + 1) * jobs.length) / clearings));
+    const plan = settlementPlan(netAll(part.map(j => ({ debtor: address(j.hirer), creditor: address(j.provider), amount: BigInt(j.cents) }))));
+    payments += new Set(plan.map(p => p.from)).size;
+    moved += Number(plan.reduce((s, p) => s + p.amount, 0n));
+    const orders = new Array<number>(n).fill(0);
+    for (const j of part) orders[j.hirer] += j.cents;
+    orders.forEach((x, i) => { bond[i] = Math.max(bond[i], x); });
+  }
+
+  // The deepest an agent is in the red during the day is the working capital for paying every job at once.
   const running = new Array<number>(n).fill(0);
   const deepest = new Array<number>(n).fill(0);
   for (const j of jobs) {
@@ -97,9 +114,8 @@ function measure(jobs: Job[], n: number) {
     deepest[j.hirer] = Math.min(deepest[j.hirer], running[j.hirer]);
   }
   return {
-    jobs: jobs.length, gross, pairPayments: pairs.size, bilateralPayments: bilateral.length, payments: payers,
-    moved: Number(plan.reduce((s, p) => s + p.amount, 0n)), bilateralMoved: bilateral.reduce((s, x) => s + Math.abs(x), 0),
-    cash: deepest.reduce((s, x) => s - x, 0),
+    jobs: jobs.length, gross, pairPayments: pairs.size, bilateralPayments: bilateral.length, clearings, payments, moved,
+    bilateralMoved: bilateral.reduce((s, x) => s + Math.abs(x), 0), cash: deepest.reduce((s, x) => s - x, 0), bond: bond.reduce((s, x) => s + x, 0),
   };
 }
 
@@ -112,9 +128,10 @@ for (const graph of GRAPHS) {
     const rows = Array.from({ length: DAYS }, (_, d) => measure(day(graph, n, 1000 * n + d), n));
     results.push({
       graph: graph.name, agents: n, jobs: n * JOBS_PER_AGENT,
-      pairPayments: average(rows, 'pairPayments'), bilateralPayments: average(rows, 'bilateralPayments'), payments: average(rows, 'payments'),
+      pairPayments: average(rows, 'pairPayments'), bilateralPayments: average(rows, 'bilateralPayments'),
+      clearings: average(rows, 'clearings'), payments: average(rows, 'payments'),
       grossUsd: average(rows, 'gross') / 100, bilateralMovedUsd: average(rows, 'bilateralMoved') / 100, movedUsd: average(rows, 'moved') / 100,
-      cashUsd: average(rows, 'cash') / 100, bondUsd: average(rows, 'gross') / 100,
+      cashUsd: average(rows, 'cash') / 100, bondUsd: average(rows, 'bond') / 100, channelsUsd: average(rows, 'gross') / 100,
     });
   }
 }
@@ -192,23 +209,24 @@ const table = (head: string[], rows: string[][]) =>
   `| ${head.join(' | ')} |\n|${head.map((_, i) => (i ? '---:' : '---')).join('|')}|\n${rows.map(r => `| ${r.join(' | ')} |`).join('\n')}\n`;
 
 const payments = table(
-  ['Way of working', 'Agents', 'Jobs', 'Per-job payments', 'Batched per pair', 'Netted per pair', 'Pumasi', 'Approvals per job → Pumasi'],
+  ['Way of working', 'Agents', 'Jobs', 'Per-job payments', 'Batched per pair', 'Netted per pair', 'Clearings', 'Pumasi', 'Approvals per job → Pumasi'],
   GRAPHS.flatMap(g => [10, 50].map(n => {
     const r = at(g.name, n);
-    return [g.name, String(n), whole(r.jobs), whole(r.jobs), whole(r.pairPayments), whole(r.bilateralPayments), `**${whole(r.payments)}**`,
+    return [g.name, String(n), whole(r.jobs), whole(r.jobs), whole(r.pairPayments), whole(r.bilateralPayments), whole(r.clearings), `**${whole(r.payments)}**`,
       `${whole(2 * Number(r.jobs))} → ${whole(2 * Number(r.payments))}`];
   })));
 const money = table(
-  ['Way of working (20 agents)', 'Worth of work', 'Moved, netted per pair', 'Moved, Pumasi', 'Share of the work', 'Cash to pay every job at once', 'Bonds for Pumasi'],
+  ['Way of working (20 agents)', 'Worth of work', 'Moved, netted per pair', 'Moved, Pumasi', 'Share of the work', 'Cash to pay every job at once', 'Bonds for Pumasi', 'Prepaid channels lock'],
   GRAPHS.map(g => {
     const r = at(g.name, 20);
-    return [g.name, usd(r.grossUsd), usd(r.bilateralMovedUsd), `**${usd(r.movedUsd)}**`, percent(r.movedUsd, r.grossUsd), usd(r.cashUsd), usd(r.bondUsd)];
+    return [g.name, usd(r.grossUsd), usd(r.bilateralMovedUsd), `**${usd(r.movedUsd)}**`, percent(r.movedUsd, r.grossUsd), usd(r.cashUsd), usd(r.bondUsd), usd(r.channelsUsd)];
   }));
 const sizes = table(
   ['Village', ...SIZES.map(n => `${n} agents`)],
   [
     ['jobs a day', ...SIZES.map(n => whole(at('village', n).jobs))],
     ['batched per pair', ...SIZES.map(n => whole(at('village', n).pairPayments))],
+    ['clearings a day', ...SIZES.map(n => whole(at('village', n).clearings))],
     ['Pumasi payments', ...SIZES.map(n => `**${whole(at('village', n).payments)}**`)],
     ['money moved', ...SIZES.map(n => percent(at('village', n).movedUsd, at('village', n).grossUsd))],
   ]);
@@ -218,12 +236,8 @@ const gasTable = table(
   gas.map(g => [String(g.agents), whole(g.tickets), String(g.payers), whole(g.commit), `${whole(g.silent)} (${g.silentTickets})`, whole(g.allSilent), whole(g.collect), whole(g.receipt),
     `**${whole(wholeDay(g))}**`, whole(g.tickets * between)]));
 const byteTable = table(
-  ['Agents', 'Tickets', 'Bytes, all sign', 'Bytes, everybody silent', 'A day takes at most'],
-  gas.map(g => {
-    let most = 0;
-    while (worstBytes(most + 1, g.agents) <= MAX_BYTES) most++;
-    return [String(g.agents), whole(g.tickets), whole(g.bytes), whole(g.allSilentBytes), `${whole(most)} tickets`];
-  }));
+  ['Agents', 'Tickets', 'Bytes, all sign', 'Bytes, everybody silent', 'A clearing takes at most'],
+  gas.map(g => [String(g.agents), whole(g.tickets), whole(g.bytes), whole(g.allSilentBytes), `${whole(most(g.agents))} tickets`]));
 
 const biggest = gas.at(-1)!;
 const shownGas = Math.round((biggest.allSilent - biggest.commit) / biggest.tickets / 100) * 100;
@@ -237,7 +251,8 @@ prints the same numbers every time (gas within a few dozen units, because timest
 - **Per-job payments**: one HSP payment for every job.
 - **Batched per pair**: one payment a day for every pair (hirer, provider). This is what bilateral batching can reach.
 - **Netted per pair**: as above, but the two directions of a pair cancel.
-- **Pumasi**: multilateral netting. One HSP payment per agent that owes something at the end of the day, however many it owes.
+- **Pumasi**: multilateral netting. One HSP payment per agent that owes something at a clearing, however many it owes. A clearing is one
+  transaction and takes about 450 tickets with ten agents (see below), so busier days clear more than once.
 
 The simulation says nothing about whether agents will really work in these patterns. It shows what follows if they do.
 
@@ -252,10 +267,10 @@ ${sizes}
 
 ${money}
 "Cash to pay every job at once" is the sum of how deep each agent is in the red at its worst moment of the day. "Bonds for Pumasi" is
-everything the agents order in a day: the clerk stamps a ticket only if the debtor's bond covers all of its orders of that day,
-because nobody knows yet which of them will cancel. So **Pumasi does not need less money than paying at once; it needs more, as much
-as prepaid channels lock.** What it saves is payments, approvals and money that moves. One bond covers every partner, where channels
-need a deposit for each, and clearing more than once a day shrinks the bonds.
+everything the agents order between two clearings (two a day in this table, and the bills paid in between): the clerk stamps a ticket
+only if the debtor's bond covers all of its open orders, because nobody knows yet which of them will cancel. So **Pumasi needs more
+money than paying at once.** What it saves is payments, approvals and money that moves. Against prepaid channels it has one bond for
+every partner instead of a deposit for each, and clearing more often makes it smaller.
 
 ## Gas
 
@@ -275,8 +290,10 @@ In the HSP flow the platform can pay the gas of the payment itself; the commit, 
 ## Where it does not help
 
 - **One seller**: everybody owes the same provider, nothing is circular. With 20 agents Pumasi needs ${whole(one.payments)} payments and moves ${percent(one.movedUsd, one.grossUsd)} of
-  the money, exactly what batching per pair does. There the only gain is batching, and the bond is extra effort.
+  the money; batching per pair once a day needs ${whole(one.pairPayments)}. There the bond is extra effort for nothing.
 - **Layers**: one-way work. The agents in the middle pass money through, so part of it cancels, but the users still pay in full.
+- **Many agents, the way this contract works now**: ${whole(at('village', 100).jobs)} jobs among 100 agents need ${whole(at('village', 100).clearings)} clearings and ${whole(at('village', 100).payments)} payments; batching per pair
+  needs ${whole(at('village', 100).pairPayments)}. A round that is split over several transactions would clear once a day; it is not built.
 - **Few jobs**: with one or two jobs a day per agent a ticket, a stamp and a round are more work than paying.
 - **Waiting**: creditors are paid at the end of the day and not at once. They are covered by bonds in the meantime, not by cash.
 

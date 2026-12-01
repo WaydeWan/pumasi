@@ -6,7 +6,8 @@ prints the same numbers every time (gas within a few dozen units, because timest
 - **Per-job payments**: one HSP payment for every job.
 - **Batched per pair**: one payment a day for every pair (hirer, provider). This is what bilateral batching can reach.
 - **Netted per pair**: as above, but the two directions of a pair cancel.
-- **Pumasi**: multilateral netting. One HSP payment per agent that owes something at the end of the day, however many it owes.
+- **Pumasi**: multilateral netting. One HSP payment per agent that owes something at a clearing, however many it owes. A clearing is one
+  transaction and takes about 450 tickets with ten agents (see below), so busier days clear more than once.
 
 The simulation says nothing about whether agents will really work in these patterns. It shows what follows if they do.
 
@@ -15,44 +16,45 @@ The simulation says nothing about whether agents will really work in these patte
 The HSP guide asks for two explicit approvals per payment, before signing and before submitting. (It also asks to confirm three
 order fields one by one; those are not counted here, which favours per-job payments.)
 
-| Way of working | Agents | Jobs | Per-job payments | Batched per pair | Netted per pair | Pumasi | Approvals per job → Pumasi |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| village | 10 | 300 | 300 | 40 | 29 | **5** | 600 → 10 |
-| village | 50 | 1,500 | 1,500 | 200 | 191 | **25** | 3,000 → 50 |
-| random | 10 | 300 | 300 | 87 | 44 | **5** | 600 → 10 |
-| random | 50 | 1,500 | 1,500 | 1,122 | 850 | **25** | 3,000 → 49 |
-| ring | 10 | 300 | 300 | 49 | 35 | **5** | 600 → 10 |
-| ring | 50 | 1,500 | 1,500 | 327 | 305 | **25** | 3,000 → 50 |
-| stars | 10 | 300 | 300 | 76 | 43 | **8** | 600 → 15 |
-| stars | 50 | 1,500 | 1,500 | 853 | 693 | **39** | 3,000 → 78 |
-| layers | 10 | 300 | 300 | 20 | 20 | **6** | 600 → 13 |
-| layers | 50 | 1,500 | 1,500 | 425 | 425 | **36** | 3,000 → 73 |
-| one seller | 10 | 300 | 300 | 9 | 9 | **9** | 600 → 18 |
-| one seller | 50 | 1,500 | 1,500 | 49 | 49 | **49** | 3,000 → 98 |
+| Way of working | Agents | Jobs | Per-job payments | Batched per pair | Netted per pair | Clearings | Pumasi | Approvals per job → Pumasi |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| village | 10 | 300 | 300 | 40 | 29 | 1 | **5** | 600 → 10 |
+| village | 50 | 1,500 | 1,500 | 200 | 191 | 4 | **100** | 3,000 → 199 |
+| random | 10 | 300 | 300 | 87 | 44 | 1 | **5** | 600 → 10 |
+| random | 50 | 1,500 | 1,500 | 1,122 | 850 | 4 | **98** | 3,000 → 197 |
+| ring | 10 | 300 | 300 | 49 | 35 | 1 | **5** | 600 → 10 |
+| ring | 50 | 1,500 | 1,500 | 327 | 305 | 4 | **98** | 3,000 → 196 |
+| stars | 10 | 300 | 300 | 76 | 43 | 1 | **8** | 600 → 15 |
+| stars | 50 | 1,500 | 1,500 | 853 | 693 | 4 | **139** | 3,000 → 278 |
+| layers | 10 | 300 | 300 | 20 | 20 | 1 | **6** | 600 → 13 |
+| layers | 50 | 1,500 | 1,500 | 425 | 425 | 4 | **145** | 3,000 → 290 |
+| one seller | 10 | 300 | 300 | 9 | 9 | 1 | **9** | 600 → 18 |
+| one seller | 50 | 1,500 | 1,500 | 49 | 49 | 4 | **196** | 3,000 → 392 |
 
 | Village | 5 agents | 10 agents | 20 agents | 50 agents | 100 agents |
 |---|---:|---:|---:|---:|---:|
 | jobs a day | 150 | 300 | 600 | 1,500 | 3,000 |
 | batched per pair | 20 | 40 | 80 | 200 | 400 |
-| Pumasi payments | **2** | **5** | **10** | **25** | **50** |
-| money moved | 11% | 14% | 16% | 13% | 12% |
+| clearings a day | 1 | 1 | 2 | 4 | 9 |
+| Pumasi payments | **2** | **5** | **20** | **100** | **441** |
+| money moved | 11% | 14% | 20% | 24% | 35% |
 
 ## Money
 
-| Way of working (20 agents) | Worth of work | Moved, netted per pair | Moved, Pumasi | Share of the work | Cash to pay every job at once | Bonds for Pumasi |
-|---|---:|---:|---:|---:|---:|---:|
-| village | $38.99 | $32.21 | **$6.17** | 16% | $9.49 | $38.99 |
-| random | $38.99 | $19.11 | **$4.52** | 12% | $8.30 | $38.99 |
-| ring | $38.95 | $36.89 | **$4.47** | 11% | $8.33 | $38.95 |
-| stars | $38.94 | $26.67 | **$15.32** | 39% | $17.21 | $38.94 |
-| layers | $38.98 | $38.98 | **$15.55** | 40% | $17.79 | $38.98 |
-| one seller | $39.05 | $39.05 | **$39.05** | 100% | $39.05 | $39.05 |
+| Way of working (20 agents) | Worth of work | Moved, netted per pair | Moved, Pumasi | Share of the work | Cash to pay every job at once | Bonds for Pumasi | Prepaid channels lock |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| village | $38.99 | $32.21 | **$7.61** | 20% | $9.49 | $22.66 | $38.99 |
+| random | $38.99 | $19.11 | **$6.41** | 16% | $8.30 | $22.66 | $38.99 |
+| ring | $38.95 | $36.89 | **$6.33** | 16% | $8.33 | $22.65 | $38.95 |
+| stars | $38.94 | $26.67 | **$15.89** | 41% | $17.21 | $22.63 | $38.94 |
+| layers | $38.98 | $38.98 | **$16.67** | 43% | $17.79 | $22.51 | $38.98 |
+| one seller | $39.05 | $39.05 | **$39.05** | 100% | $39.05 | $22.56 | $39.05 |
 
 "Cash to pay every job at once" is the sum of how deep each agent is in the red at its worst moment of the day. "Bonds for Pumasi" is
-everything the agents order in a day: the clerk stamps a ticket only if the debtor's bond covers all of its orders of that day,
-because nobody knows yet which of them will cancel. So **Pumasi does not need less money than paying at once; it needs more, as much
-as prepaid channels lock.** What it saves is payments, approvals and money that moves. One bond covers every partner, where channels
-need a deposit for each, and clearing more than once a day shrinks the bonds.
+everything the agents order between two clearings (two a day in this table, and the bills paid in between): the clerk stamps a ticket
+only if the debtor's bond covers all of its open orders, because nobody knows yet which of them will cancel. So **Pumasi needs more
+money than paying at once.** What it saves is payments, approvals and money that moves. Against prepaid channels it has one bond for
+every partner instead of a deposit for each, and clearing more often makes it smaller.
 
 ## Gas
 
@@ -62,17 +64,17 @@ one receipt per payee. "One transfer per job" counts the transfer from agent to 
 
 | Agents | Tickets | Payers | commitRound, all sign | one agent silent (its tickets) | everybody silent | collect, per payer | receipt, per payee | Whole day | One transfer per job |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 5 | 50 | 2 | 690,274 | 816,549 (10) | 1,326,486 | 148,160 | 47,541 | **1,288,198** | 1,929,800 |
+| 5 | 50 | 2 | 690,262 | 816,549 (10) | 1,326,486 | 148,160 | 47,541 | **1,288,186** | 1,929,800 |
 | 10 | 100 | 6 | 1,375,614 | 1,489,465 (9) | 2,667,083 | 132,213 | 47,543 | **2,883,556** | 3,859,600 |
 | 20 | 200 | 11 | 2,485,525 | 2,600,590 (9) | 5,143,904 | 130,711 | 47,541 | **5,201,840** | 7,719,200 |
-| 40 | 400 | 20 | 4,913,199 | 5,003,643 (7) | 10,532,522 | 135,973 | 47,542 | **10,173,319** | 15,438,400 |
+| 40 | 400 | 20 | 4,913,115 | 5,003,559 (7) | 10,532,522 | 135,973 | 47,542 | **10,173,235** | 15,438,400 |
 
 A round is one transaction, and it has to fit even if nobody signs. A ticket takes 64 bytes of it, and 192 more if its debtor is
 silent; it then costs about 14,000 gas more. Nodes pass on transactions of up to 131,072 bytes, so the clerk stops stamping before
 the worst case of the day would exceed 120,000 bytes, and no debtor gets more than 64 stamps a day. A fuller market clears more than
 once a day.
 
-| Agents | Tickets | Bytes, all sign | Bytes, everybody silent | A day takes at most |
+| Agents | Tickets | Bytes, all sign | Bytes, everybody silent | A clearing takes at most |
 |---|---:|---:|---:|---:|
 | 5 | 50 | 5,092 | 14,212 | 460 tickets |
 | 10 | 100 | 9,796 | 28,036 | 454 tickets |
@@ -83,9 +85,11 @@ In the HSP flow the platform can pay the gas of the payment itself; the commit, 
 
 ## Where it does not help
 
-- **One seller**: everybody owes the same provider, nothing is circular. With 20 agents Pumasi needs 19 payments and moves 100% of
-  the money, exactly what batching per pair does. There the only gain is batching, and the bond is extra effort.
+- **One seller**: everybody owes the same provider, nothing is circular. With 20 agents Pumasi needs 38 payments and moves 100% of
+  the money; batching per pair once a day needs 19. There the bond is extra effort for nothing.
 - **Layers**: one-way work. The agents in the middle pass money through, so part of it cancels, but the users still pay in full.
+- **Many agents, the way this contract works now**: 3,000 jobs among 100 agents need 9 clearings and 441 payments; batching per pair
+  needs 400. A round that is split over several transactions would clear once a day; it is not built.
 - **Few jobs**: with one or two jobs a day per agent a ticket, a stamp and a round are more work than paying.
 - **Waiting**: creditors are paid at the end of the day and not at once. They are covered by bonds in the meantime, not by cash.
 

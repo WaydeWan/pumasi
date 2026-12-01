@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { encodeFunctionData, numberToHex, size, type Hex } from 'viem';
 import { findTool, startAnvil, type Anvil } from '../src/chain/anvil.ts';
@@ -241,6 +242,22 @@ describe('a market on a local chain', { skip }, () => {
     const future = await anyTicket({ day: 7n });
     const stamped = { ...future, stamp: await signHash(demoKey('clerk'), hashStamp(market.domain, future.hash)) };
     await assert.rejects(b.agent.keep(stamped, { ...deal(0, 1, usd('1')), day: 7n, job: 1 }), /job|day 7/);
+  });
+
+  test('the code in the README runs as printed', async () => {
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+    const code = /## Use it in your own agent[^]*?```ts\n([^]*?)```/.exec(readme)![1];
+    const [me, other] = market.members;
+    const now = await chainNow(chain);
+    const given = {
+      PumasiAgent, account: me.account, signerKey: demoKey('agent 0'), domain: market.domain, clerkAddress: market.clerkWallet.address,
+      signerOf: () => undefined, ledger: market.ledger, creditor: other.account, job: { terms: 'two lines', result: 'done' },
+      clerk: market.clerk, provider: other.agent, payBy: now + 86_400n, now,
+    };
+    const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<Hex>;
+    const line = await new AsyncFunction(...Object.keys(given), `${code}\nreturn line;`)(...Object.values(given));
+    assert.match(line, /^0x[0-9a-f]{130}$/);
+    assert.equal(other.agent.net(1n), 40_000n);
   });
 
   test('however often a ticket is delivered, and in whatever letters, it counts once', async () => {

@@ -119,14 +119,16 @@ Gas for ten agents and 306 jobs: 1.07 million for the round, about 137,000 per p
 
 ## Use it in your own agent
 
-The SDK is one class. An agent needs a hot key, the ledger address and the clerk's URL; its owner's wallet stays with its owner.
+The SDK is one class. An agent needs a hot key, the ledger's address and a way to reach a clerk; its owner's wallet stays with its
+owner. In this repository the clerk is an object in the same process; there is no clerk server yet.
 
 ```ts
-const agent = new PumasiAgent({ account, signerKey, domain, clerk, signerOf });
-const order = { creditor, amount: 40_000n, day, job };                          // 4 cents, job = terms + result + acceptance
-const ticket = await agent.hire(order, (signed) => clerk.stamp(signed));        // refused if the bond does not cover it
-await other.keep(ticket);                                                       // the provider checks both signatures
-const line = await agent.signLine(statement, now);                              // throws with reasons if one cent is wrong
+const agent = new PumasiAgent({ account, signerKey, domain, clerk: clerkAddress, signerOf, currentDay: ledger.currentDay });
+const order = { creditor, amount: 40_000n, day: await ledger.currentDay(), job };    // 4 cents, job = terms + result + acceptance
+const ticket = await agent.hire(order, (signed) => clerk.stamp(signed));             // throws if the bond does not cover it
+await provider.keep(ticket, { ...order, debtor: account });                          // throws if it is not exactly what was agreed
+const statement = clerk.statementFor(await clerk.close(payBy), account);             // the clerk's part, at the end of the day
+const line = await agent.signLine(statement, now);                                   // throws with reasons if one cent is wrong
 ```
 
 ## Where things are
