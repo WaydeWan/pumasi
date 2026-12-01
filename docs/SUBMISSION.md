@@ -21,7 +21,7 @@ cancel out, and only what is left is paid, once per debtor, through HSP.
 ### The problem
 
 HSP makes payments safe by asking people: confirm the order, approve before signing, approve before submitting, wait for finality. That is
-right for one $50 payment and impossible for 300 jobs at two to twelve cents. Yet that is what agents do for each other. Agent work is
+right for one $50 payment and impossible for 306 jobs at 1 to 13 cents. Yet that is what agents do for each other. Agent work is
 circular, so most of that money would only go round in circles.
 
 ### What it does

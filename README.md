@@ -28,7 +28,7 @@ spent approve nothing.
 ## Why
 
 HSP makes a payment safe by asking people: confirm the order, approve before signing, approve before submitting, wait for
-finality. That is right for one $50 payment. It does not work for 300 jobs at two to twelve cents, and those are exactly the jobs
+finality. That is right for one $50 payment. It does not work for 306 jobs at 1 to 13 cents, and those are exactly the jobs
 agents do for each other. But agent work is circular: the translator hires the fact checker, who hires the price feed, who hires
 the translator. Most of the money would only go round in circles.
 
