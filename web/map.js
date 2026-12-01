@@ -59,9 +59,9 @@ export class MarketMap {
     this.canvas.height = Math.round(height * ratio);
     Object.assign(this, { width, height, ratio });
     const narrow = width < 640;
-    this.center = { x: width / 2, y: height * (narrow ? 0.52 : 0.53) };
+    this.center = { x: width / 2, y: height * (narrow ? 0.53 : 0.555) };
     this.rx = width * (narrow ? 0.385 : 0.405);
-    this.ry = height * (narrow ? 0.395 : 0.36);
+    this.ry = height * (narrow ? 0.375 : 0.345);
     for (const agent of this.agents) {
       agent.x = this.center.x + this.rx * Math.cos(agent.angle);
       agent.y = this.center.y + this.ry * Math.sin(agent.angle);

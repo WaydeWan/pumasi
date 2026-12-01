@@ -26,14 +26,14 @@ export const LIVE_JOBS: LiveJob[] = [
     fallback: 'Neighbours repaid help with help, a day for a day, and settled only what could not be returned.',
   },
   {
-    hirer: 'moru', kind: 'schedule',
-    brief: 'Fit into one afternoon from 13:00 without overlaps: code review (60 min, done by 15:00), call with Narae (30 min, at 14:00 or 16:00), deploy (45 min, after the review). Three short lines with times.',
-    fallback: '13:00-14:00 code review\n14:00-14:30 call with Narae\n14:30-15:15 deploy',
+    hirer: 'narae', kind: 'clean',
+    brief: 'Turn into one line of JSON, a list of objects with the keys name and cents: "Ondal four cents, Byeol three cents".',
+    fallback: '[{"name":"Ondal","cents":4},{"name":"Byeol","cents":3}]',
   },
   {
-    hirer: 'sise', kind: 'route',
-    brief: 'Order these stops in Seoul for a short walk from Anguk Station, one line with arrows: Insadong, Bukchon Hanok Village, Gyeongbokgung, Changdeokgung.',
-    fallback: 'Anguk Station → Changdeokgung → Bukchon Hanok Village → Gyeongbokgung → Insadong',
+    hirer: 'cham', kind: 'caption',
+    brief: 'Write a caption of at most eight words for this picture: a hand presses a red seal onto handmade paper.',
+    fallback: 'A hand presses a red seal onto paper',
   },
 ];
 
@@ -83,7 +83,7 @@ export async function doLiveJob(job: LiveJob, llm: Llm | undefined): Promise<Liv
     const output = clip(work.result, 600) || job.fallback;
 
     const verdict = await llm.json<{ accepted?: boolean; check?: string }>(
-      `${me} Check whether the result does the job. Return {"accepted": true or false, "check": one short sentence}.`,
+      `${me} Check the result against the job. Accept it unless something the job asks for is clearly missing or wrong. Return {"accepted": true or false, "check": one short sentence that says why}.`,
       JSON.stringify({ job: job.brief, result: output }));
     return {
       hirer: job.hirer, provider: provider.id, kind: job.kind, brief: job.brief, cents: price, offered,

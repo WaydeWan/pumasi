@@ -62,8 +62,8 @@ export type PayerWallet = {
   }) => Promise<Hex>;
 };
 
-type ChainToken = { coin: string; address: Address; decimals: number; payment_protocol: string };
-type ChainConfig = { networks?: { network: string; chain_id: number; tokens: ChainToken[] }[] };
+export type ChainToken = { coin: string; address: Address; decimals: number; payment_protocol: string };
+export type ChainNetwork = { network: string; chain_id: number; tokens: ChainToken[] };
 type Prepared = {
   eip712: { domain: TypedDataDomain; types: Record<string, { name: string; type: string }[]>; primaryType: string; message: Record<string, unknown> };
   cart_hash: string;
@@ -105,8 +105,7 @@ export async function payThroughHsp({
   now?: () => number;
 }): Promise<HspPayment> {
   // 1. The network, token and protocol come from HSP, never from memory.
-  const config = await hsp.call<ChainConfig>('get_chain_config');
-  const network = config.networks?.find(n => Number(n.chain_id) === chainId);
+  const network = networksIn(await hsp.call('get_chain_config')).find(n => n.chain_id === chainId);
   const coin = network?.tokens.find(t => sameAddress(t.address, token));
   if (!network || !coin) throw new HspError('chain-config', 'HSP does not support this chain and token');
   if (coin.payment_protocol !== 'eip3009') throw new HspError('chain-config', `the ${coin.payment_protocol} protocol is not supported by this agent`);
@@ -188,6 +187,24 @@ export async function payThroughHsp({
       approvals,
     };
   }
+}
+
+/** The guide names the fields of get_chain_config (tokens[].address, .decimals, .payment_protocol, chain_id) but not
+ * the frame around them, so every object that has a chain_id and tokens counts as a network. */
+export function networksIn(config: unknown): ChainNetwork[] {
+  if (config === null || typeof config !== 'object') return [];
+  const o = config as Record<string, unknown>;
+  if (!Array.isArray(config) && o.chain_id !== undefined && Array.isArray(o.tokens)) {
+    return [{
+      network: String(o.network ?? o.name ?? ''),
+      chain_id: Number(o.chain_id),
+      tokens: (o.tokens as Record<string, unknown>[]).map(t => ({
+        coin: String(t.coin ?? t.symbol ?? ''), address: String(t.address) as Address, decimals: Number(t.decimals),
+        payment_protocol: String(t.payment_protocol),
+      })),
+    }];
+  }
+  return Object.values(o).flatMap(networksIn);
 }
 
 /** Asks for the same payment again and again; it never creates a second order. */

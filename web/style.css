@@ -137,7 +137,7 @@ button:disabled { cursor: default; opacity: .6; }
 .job dd small { color: var(--ink-3); }
 .job .out { font-family: var(--serif); font-size: 15px; white-space: pre-line; }
 
-.lines li { display: grid; grid-template-columns: minmax(110px, 1fr) 92px 78px minmax(150px, auto); gap: 10px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.lines li { display: grid; grid-template-columns: minmax(92px, 1fr) 78px 70px auto; gap: 10px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .lines .who, .bill .who { font: 700 16.5px/1.2 var(--serif); }
 .lines .who i, .bill .who i { font: 500 13px/1 var(--sans); color: var(--ink-3); margin-left: 3px; }
 .lines .n { font-size: 13px; color: var(--ink-2); }

@@ -9,7 +9,7 @@ import { netAll, settlementPlan } from '../core/netting.ts';
 import { hashLine, signHash } from '../core/eip712.ts';
 import { lower, sameAddress, type Statement } from '../core/types.ts';
 import { HspClient, HspError } from '../hsp/client.ts';
-import { Declined, checkPrepared, cartFor, newReference, payThroughHsp, type ApprovalCard, type HspPayment, type Step, type Terms } from '../hsp/pay.ts';
+import { Declined, checkPrepared, cartFor, networksIn, newReference, payThroughHsp, type ApprovalCard, type HspPayment, type Step, type Terms } from '../hsp/pay.ts';
 import { walletOf } from '../hsp/wallet.ts';
 import { doLiveJob, LIVE_JOBS, type LiveResult } from './jobs.ts';
 import type { Llm } from './llm.ts';
@@ -448,8 +448,8 @@ export class Village extends EventEmitter {
         merchantName: TEAM, payTo: box, total: pay.amount, items: [{ label: 'net', amount: pay.amount }],
         reference: newReference(draft.day, pay.from), expires: new Date(Date.now() + 7_200_000),
       };
-      const config = await this.hsp.call<{ networks: { network: string; chain_id: number }[] }>('get_chain_config');
-      const contents = cartFor(terms, config.networks[0], { coin: 'USDC', address: market.token.address });
+      const [network] = networksIn(await this.hsp.call('get_chain_config'));
+      const contents = cartFor(terms, network, { coin: 'USDC', address: market.token.address });
       const { flow_id } = await this.hsp.call<{ flow_id: string }>('create_order', { merchant_name: TEAM, pay_to: box, cart_mandate: { contents } });
       const prepared = await this.hsp.call<Parameters<typeof checkPrepared>[0]>('prepare_payment', {
         flow_id, payer: this.member(payer).account, protocol: 'eip3009',

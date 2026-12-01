@@ -147,7 +147,7 @@ function lineRow(id) {
   li.innerHTML = `<span class="who">${both(id)}</span>
     <span class="n">${line ? t('tickets', { n: line.tickets }) : t('waiting')}</span>
     <b class="${line && Number(line.net) < 0 ? 'neg' : 'pos'}">${line ? signedUsd(line.net) : ''}</b>
-    <span class="mark">${line ? (line.signed ? `✓ ${t('signed')} <code>${short(line.sig, 8)}</code>` : `✗ ${t('refused')}`) : '…'}</span>`;
+    <span class="mark">${line ? (line.signed ? `✓ ${t('signed')} <code>${short(line.sig, 6)}</code>` : `✗ ${t('refused')}`) : '…'}</span>`;
   return li;
 }
 

@@ -8,7 +8,7 @@ import { connect, testAccount, type Chain } from '../src/chain/ledger.ts';
 import { EXECUTOR, closeDay, demoKey, openMarket, trade, usd, type Market } from '../src/chain/setup.ts';
 import { HSP_TOOLS, HspClient, HspError } from '../src/hsp/client.ts';
 import { startGateway, type CartContents, type LocalGateway } from '../src/hsp/gateway.ts';
-import { Declined, cartFor, checkPrepared, newReference, payThroughHsp, type ApprovalCard, type Terms } from '../src/hsp/pay.ts';
+import { Declined, cartFor, checkPrepared, networksIn, newReference, payThroughHsp, type ApprovalCard, type Terms } from '../src/hsp/pay.ts';
 import { sha256Canonical } from '../src/core/canonical.ts';
 import { walletOf } from '../src/hsp/wallet.ts';
 
@@ -300,6 +300,15 @@ describe('paying through HSP on a local chain', { skip }, () => {
       [(q: P) => { q.cart_hash = '00'.repeat(32); }, /cart_hash/],
     ] as const) assert.throws(bad(change), why);
   });
+});
+
+test('networks are found whatever frame the configuration has', () => {
+  const token = { symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: '6', payment_protocol: 'eip3009' };
+  const sepolia = { network: 'sepolia', chain_id: '11155111', tokens: [token] };
+  const expected = [{ network: 'sepolia', chain_id: 11155111, tokens: [{ coin: 'USDC', address: token.address, decimals: 6, payment_protocol: 'eip3009' }] }];
+  for (const frame of [sepolia, [sepolia], { networks: [sepolia] }, { data: { chains: { test: sepolia } } }]) assert.deepEqual(networksIn(frame), expected);
+  assert.deepEqual(networksIn(null), []);
+  assert.deepEqual(networksIn({ networks: [{ chain_id: 1 }] }), []);
 });
 
 // ------------------------------------------------------------------ the client against other servers
