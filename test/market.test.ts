@@ -472,6 +472,23 @@ describe('a market on a local chain', { skip }, () => {
     assert.equal((await market.ledger.agent(a.account))!.bond, usd('18'));
   });
 
+  test('the clerk puts an old ticket, or one whose stamp never arrived, into the table: the agent signs only what it signed', async () => {
+    const [a] = market.members;
+    const old = await trade(market, 0, 1, usd('5'), 'yesterday');
+    await closeDay(market);
+    const unanswered = await a.agent.issue(order(2, usd('1'), 'no answer', 2n));
+    const tell = async (rows: Row[]) => {
+      const tree = new TicketTree(rows);
+      const nets = netAll(rows);
+      const s: Statement = { day: 2n, root: tree.root, rows: tree.rows, tickets: [], payBy: await payBy(), plan: settlementPlan(nets), agent: a.account, net: nets.get(a.account) ?? 0n };
+      return (await a.agent.review(s, await chainNow(chain))).map(p => p.code);
+    };
+    assert.deepEqual(await tell([rowOf(unanswered)]), []); // its own debt, stamped or not
+    assert.deepEqual(await tell([rowOf(old)]), ['not-my-debt']);
+    assert.deepEqual(await tell([{ ...rowOf(unanswered), amount: usd('100') }]), ['not-my-debt']);
+    assert.deepEqual(await tell([{ ...rowOf(unanswered), creditor: market.members[4].account }]), ['not-my-debt']);
+  });
+
   test('a net, a root or a plan that does not belong to the table is refused', async () => {
     await circle();
     const now = await chainNow(chain);

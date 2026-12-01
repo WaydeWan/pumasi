@@ -141,7 +141,7 @@ function day(tickets: StampedTicket[]): { statement: Statement; known: Known } {
   const held = tickets.filter(t => t.ticket.debtor === me || t.ticket.creditor === me);
   return {
     statement: { day: 1n, root: tree.root, rows: tree.rows, tickets: held, payBy: 90_000n, plan: settlementPlan(nets), agent: me, net: nets.get(me) ?? 0n },
-    known: { held, signed: new Set(held.filter(t => t.ticket.debtor === me).map(t => t.hash)), day: 1n, now: 1000n },
+    known: { held, signed: new Map(held.filter(t => t.ticket.debtor === me).map(t => [t.hash, t])), day: 1n, now: 1000n },
   };
 }
 
@@ -156,11 +156,24 @@ test('an agent finds every way to change its day', () => {
   assert.deepEqual(codes({ ...statement, payBy: known.now + 8n * 86_400n }, known), ['bad-deadline']);
   assert.deepEqual(codes({ ...statement, net: statement.net + 1n }, known), ['wrong-net']);
   // A debt it never signed.
-  assert.deepEqual(codes(statement, { ...known, signed: new Set() }), ['not-my-debt']);
+  assert.deepEqual(codes(statement, { ...known, held: [], signed: new Map() }), ['not-my-debt']);
   // One it signed, but whose stamp never arrived, is its own.
   assert.deepEqual(codes(statement, { ...known, held: known.held.slice(1) }), []);
   // A credit it has never heard of is welcome.
   assert.deepEqual(codes(statement, { ...known, held: known.held.filter(t => t.ticket.debtor === me) }), []);
+});
+
+test('a hash that the agent knows is not enough: the row must be what it signed, for this day', () => {
+  const unanswered = pay(1, 2, 5n, 1); // signed, but no stamp ever came back
+  const signed = new Map([[unanswered.hash, unanswered]]);
+  const check = (rows: StampedTicket[], change: Partial<Known> = {}) => codes(day(rows).statement, { held: [], signed, day: 1n, now: 1000n, ...change });
+  assert.deepEqual(check([unanswered]), []);
+  for (const changed of [{ amount: 500n }, { amount: 1n }, { creditor: address(3) }]) {
+    assert.deepEqual(check([{ ...unanswered, ticket: { ...unanswered.ticket, ...changed } }]), ['not-my-debt']);
+  }
+  // Yesterday's ticket, which yesterday's round has counted, in today's table.
+  const old = { ...unanswered, ticket: { ...unanswered.ticket, day: 0n } };
+  assert.deepEqual(check([old], { held: [old], signed: new Map([[old.hash, old]]) }), ['not-my-debt']);
 });
 
 test('an agent finds a ticket that was left out or changed, whoever of the two it is', () => {

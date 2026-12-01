@@ -2,7 +2,7 @@ import { hashPlan } from './eip712.ts';
 import { isSorted, rootOf, rowOf, sameRow } from './merkle.ts';
 import { netAll } from './netting.ts';
 import {
-  byAddress, lower, lowerHex, sameAddress, type Address, type Hex, type Line, type StampedTicket, type Statement,
+  byAddress, lower, lowerHex, sameAddress, type Address, type Hex, type Line, type SignedTicket, type StampedTicket, type Statement,
 } from './types.ts';
 
 /** `values` are the numbers and addresses behind the sentence, for a page that says it in another language. */
@@ -17,8 +17,8 @@ export const MAX_PAY_WINDOW = 7n * 86_400n;
 export type Known = {
   /** The agent's stamped tickets. */
   held: readonly StampedTicket[];
-  /** Hashes of all tickets the agent ever signed, stamped or not. */
-  signed: ReadonlySet<Hex>;
+  /** Every ticket the agent ever signed, stamped or not, by its hash. */
+  signed: ReadonlyMap<Hex, SignedTicket>;
   /** The day the ledger has open. */
   day: bigint;
   now: bigint;
@@ -37,10 +37,12 @@ export function checkStatement(statement: Statement, { held, signed, day, now }:
   if (lowerHex(rootOf(rows)) !== lowerHex(statement.root)) add('wrong-root', 'the root does not belong to the table');
 
   const table = new Map(rows.map(row => [lowerHex(row.ticket), row]));
+  const reported = new Set<Hex>();
   for (const { ticket, hash } of held) {
     if (ticket.day !== statement.day) continue;
     const row = table.get(lowerHex(hash));
     if (row && sameRow(row, rowOf({ ticket, hash }))) continue;
+    reported.add(lowerHex(hash));
     const owing = sameAddress(ticket.debtor, me);
     const other = owing ? ticket.creditor : ticket.debtor;
     add(
@@ -50,8 +52,12 @@ export function checkStatement(statement: Statement, { held, signed, day, now }:
       { other, amount: ticket.amount.toString(), seq: ticket.seq.toString() },
     );
   }
+  // A debt is mine if I signed exactly this, for this day. A hash alone says nothing: it may be of an old ticket, or of one
+  // whose stamp never arrived, with another amount next to it.
   for (const row of rows) {
-    if (!sameAddress(row.debtor, me) || signed.has(lowerHex(row.ticket))) continue;
+    if (!sameAddress(row.debtor, me) || reported.has(lowerHex(row.ticket))) continue;
+    const mine = signed.get(lowerHex(row.ticket));
+    if (mine && mine.ticket.day === statement.day && sameRow(row, rowOf(mine))) continue;
     add('not-my-debt', `the table says that I owe ${short(row.creditor)} ${row.amount} units, but I never signed that ticket`,
       { other: row.creditor, amount: row.amount.toString() });
   }

@@ -39,8 +39,10 @@ gap with the two neighbouring rows, or the row that has the hash of its ticket a
 free bond, then from the clerk's bond. The list of hashes is on the chain, so nobody has to hand it over.
 `the clerk drops a ticket: both sides refuse, the ledger takes the round anyway, and the creditor is paid`
 
-**Clerk adds a debt.** The agent refuses to sign, and for a debtor without a line the contract wants the signed and stamped ticket for
-every row. `the clerk makes up a job: the agent refuses, and there is no signed ticket to show for it`
+**Clerk adds a debt**, or an old ticket, or one it never answered with another amount. The agent signs only for rows that say exactly what
+it signed for that day, and for a debtor without a line the contract wants the signed and stamped ticket for every row.
+`the clerk makes up a job: the agent refuses, and there is no signed ticket to show for it`,
+`the clerk puts an old ticket, or one whose stamp never arrived, into the table: the agent signs only what it signed`
 
 **Clerk credits somebody else.** The row no longer belongs to the ticket's hash. A debtor that signs such a table itself still owes the
 real creditor, from its bond. `the clerk credits somebody else: the ledger refuses, and a debtor that plays along pays twice`
@@ -123,8 +125,9 @@ a day that the clerk left open is no longer a vote of the bonds.
 - **A clerk that refuses.** It can refuse stamps and thereby shut an agent out.
 - **A refused ticket stays signed.** The clerk's refusal is signed, but the ledger does not read it. A dishonest clerk could stamp that
   ticket later; the debtor then owes for work it had accepted, and has the refusal as evidence.
-- **Closing a day by strangers.** After three days anybody may commit, also a table that counts nothing. Every stamped ticket is then
-  claimed one by one from its debtor's bond, which for tickets of a cent can cost more gas than it brings. A day that stays open for more
+- **Closing a day by strangers.** After three days anybody may commit, also a table that counts nothing, and with a payment window of only
+  an hour. Every stamped ticket it left out is then claimed one by one from its debtor's bond (there are at least three days for it), which
+  for tickets of a cent can cost more gas than it brings. A day that stays open for more
   than 14 days loses the tickets of agents that changed their key in the meantime.
 - **Privacy.** The table is public: who hired whom for how much. What the job was stays with the two agents; the ledger holds its hash.
 - **Capacity.** One clearing is one transaction: about 450 tickets with ten agents, 340 with a hundred. Busier markets clear more often and

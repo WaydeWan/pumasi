@@ -29,7 +29,7 @@ export class TicketRejected extends Error {
   }
 }
 
-/** What two agents agreed on. */
+/** What two agents agreed on. The job record has to differ from job to job (a number is enough), because a ticket carries its hash. */
 export type Order = { creditor: Address; amount: bigint; day: bigint; job: unknown };
 export type Deal = Order & { debtor: Address };
 export type Stamper = (signed: SignedTicket) => Promise<StampedTicket>;
@@ -180,7 +180,7 @@ export class PumasiAgent {
       if (!this.book.has(hashTicket(this.domain, handed.ticket))) await this.take(handed).catch(() => {}); // an invalid one proves nothing
     }
     return checkStatement({ ...statement, agent: this.account }, {
-      held: this.tickets(), signed: new Set(this.signed.keys()), day: await this.currentDay(), now,
+      held: this.tickets(), signed: this.signed, day: await this.currentDay(), now,
     });
   }
 
