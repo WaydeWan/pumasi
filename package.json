@@ -5,14 +5,19 @@
   "type": "module",
   "license": "MIT",
   "description": "Agents trade work all day on signed tickets; only the net differences are paid through HSP.",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "demo": "node src/demo.ts",
     "test": "node --test \"test/**/*.test.ts\" && node scripts/forge.mjs test",
     "test:ts": "node --test \"test/**/*.test.ts\"",
     "test:contracts": "node scripts/forge.mjs test",
     "build": "node scripts/forge.mjs build",
-    "research": "node research/study.ts"
+    "research": "node research/study.ts",
+    "hsp:check": "node src/hsp/check.ts"
   },
-  "dependencies": { "viem": "2.58.7" }
+  "dependencies": {
+    "viem": "2.58.7"
+  }
 }
