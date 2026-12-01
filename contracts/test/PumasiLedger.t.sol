@@ -133,7 +133,11 @@ contract PumasiLedgerTest is Base {
         vm.expectRevert(PumasiLedger.TooEarly.selector);
         ledger.leave();
         commitEmpty();
-        vm.warp(block.timestamp + 14 days);
+        vm.warp(block.timestamp + 14 days - 1); // the day is long closed, but there are still keys and rounds to wait for
+        vm.prank(accounts[1]);
+        vm.expectRevert(PumasiLedger.TooEarly.selector);
+        ledger.leave();
+        vm.warp(block.timestamp + 1);
         uint256 before = usdc.balanceOf(accounts[1]);
         vm.prank(accounts[1]);
         ledger.leave();
@@ -247,6 +251,11 @@ contract PumasiLedgerTest is Base {
         PumasiLedger.Shown[] memory sh = shownFor(p);
         _rejectedTable(_badTable(), by, new bytes32[](0), e, p, sh, _plan());
         _rejectedTable(_badTable(), by, h, new uint256[](3), p, sh, _plan());
+        uint256[] memory longer = new uint256[](5);
+        for (uint256 i; i < 5; ++i) {
+            longer[i] = e[i % 4];
+        }
+        _rejectedTable(_badTable(), by, h, longer, p, sh, _plan());
 
         PumasiLedger.Shown[] memory more = new PumasiLedger.Shown[](5);
         PumasiLedger.Shown[] memory less = new PumasiLedger.Shown[](3);
@@ -300,6 +309,8 @@ contract PumasiLedgerTest is Base {
         ledger.payDirect(1, 0);
         assertTrue(ledger.isCleared(t, at, proofAt(at)), "cleared");
         assertTrue(!ledger.isCleared(t, at + 1, proofAt(at)), "wrong index");
+        assertTrue(!ledger.isCleared(t, at + 4, proofAt(at)), "an index beyond the table");
+        assertTrue(!ledger.isCleared(t, at, new bytes32[](0)), "no proof");
         t.amount += 1;
         assertTrue(!ledger.isCleared(t, at, proofAt(at)), "inflated ticket");
     }
@@ -1087,6 +1098,67 @@ contract PumasiLedgerTest is Base {
         ledger.claimOmitted(real, sig, stamp, gap);
         assertEq(usdc.balanceOf(accounts[3]) - before, 4 * USD, "paid in full from the debtor's bond");
         assertEq(ledger.clerkBond(), 50 * USD, "clerk untouched");
+    }
+
+    /// @dev One field is enough to make it another ticket: the debtor, the creditor or the amount.
+    function testARowThatDiffersInOneFieldDoesNotCount() public {
+        uint256[2][3] memory who = [[uint256(0), 3], [uint256(1), 2], [uint256(1), 3]];
+        uint128[3] memory amount = [uint128(4 * USD), uint128(4 * USD), uint128(1)];
+        for (uint64 k; k < 3; ++k) {
+            PumasiLedger.Ticket memory real = ticket(1, 3, uint128(4 * USD), k);
+            bytes memory sig = signTicket(1, real);
+            bytes memory stamp = stampOf(real);
+            (uint256 d, uint256 c) = (who[k][0], who[k][1]);
+            PumasiLedger.Row memory row = PumasiLedger.Row(ledger.ticketHash(real), accounts[d], accounts[c], amount[k]);
+            delete leaves;
+            leaves.push(keccak256(abi.encode(row.ticket, row.debtor, row.creditor, row.amount)));
+            PumasiLedger.Pay[] memory plan = new PumasiLedger.Pay[](1);
+            plan[0] = pay(d, c, amount[k]);
+            uint64 by = payBySoon();
+            PumasiLedger.Party[] memory p = new PumasiLedger.Party[](2);
+            p[0] = party(d, line(d, -int128(amount[k]), rootOf(leaves), 1, by, plan));
+            p[1] = party(c, "");
+            bytes32[] memory h = new bytes32[](1);
+            uint256[] memory e = new uint256[](1);
+            (h[0], e[0]) = (row.ticket, entry(0, 1, amount[k]));
+            uint64 day = ledger.currentDay();
+            vm.prank(clerk);
+            ledger.commitRound(day, by, h, e, p, new PumasiLedger.Shown[](0), plan);
+
+            PumasiLedger.Gap memory gap;
+            (gap.right, gap.rightProof) = (row, proofAt(0));
+            uint256 before = usdc.balanceOf(accounts[3]);
+            ledger.claimOmitted(real, sig, stamp, gap);
+            assertEq(usdc.balanceOf(accounts[3]) - before, 4 * USD, "paid");
+        }
+    }
+
+    /// @dev An index beyond the table is read as another place in the tree. It must not pass for "after the last row".
+    function testAnIndexBeyondTheTableProvesNothing() public {
+        plant(_tickets());
+        PumasiLedger.Ticket memory t = planted[2];
+        bytes memory sig = signTicket(indexOfAgent(t.debtor), t);
+        bytes memory stamp = stampOf(t);
+        _commitDay1();
+        PumasiLedger.Gap memory gap;
+        gap.index = 6; // left is row 1, whose proof also leads from place 1 + 4
+        (gap.left, gap.leftProof) = (rowAt(1), proofAt(1));
+        vm.expectRevert(PumasiLedger.BadProof.selector);
+        ledger.claimOmitted(t, sig, stamp, gap);
+        gap.index = type(uint32).max;
+        vm.expectRevert(PumasiLedger.BadProof.selector);
+        ledger.claimOmitted(t, sig, stamp, gap);
+    }
+
+    /// @dev An agent that does not exist has no key, and neither has a signature that nobody made.
+    function testNobodyOwesForAnAgentThatDoesNotExist() public {
+        PumasiLedger.Ticket memory t = ticket(1, 3, uint128(4 * USD), 9);
+        t.debtor = address(0xDEAD);
+        bytes memory stamp = stampOf(t);
+        commitEmpty();
+        PumasiLedger.Gap memory gap;
+        vm.expectRevert(abi.encodeWithSelector(PumasiLedger.BadSignature.selector, t.debtor));
+        ledger.claimOmitted(t, new bytes(65), stamp, gap);
     }
 
     function testAClaimNeedsSignatureAndStamp() public {

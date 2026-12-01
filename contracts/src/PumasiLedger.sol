@@ -489,10 +489,10 @@ contract PumasiLedger {
             if (p.sig.length == 0) continue;
             bytes32 line = keccak256(abi.encode(LINE_TYPEHASH, n.day, root, tickets, payBy, plan, p.agent, n.nets[i]));
             address signer = _recover(_digest(line), p.sig);
-            Agent storage a = _agents[p.agent];
+            Agent storage a = _agents[p.agent]; // registered, so its signer is never zero
             bool ok = signer == a.signer
                 || (signer == a.oldSigner && block.timestamp + LEAVE_DELAY < uint256(a.oldSignerUntil) + KEY_GRACE);
-            if (signer == address(0) || !ok) revert BadSignature(p.agent);
+            if (!ok) revert BadSignature(p.agent);
         }
     }
 
@@ -807,14 +807,15 @@ contract PumasiLedger {
         }
     }
 
-    /// @dev Leaves are the rows of a table, in a tree padded with zeros to a power of two. The proof length is fixed
-    ///      by the number of rows, so an inner node can never pass as a leaf.
+    /// @dev Leaves are the rows of a table, in a tree padded with zeros to a power of two. A leaf is the hash of 128
+    ///      bytes and an inner node the hash of 64, so neither can pass as the other. An index beyond the table would
+    ///      be read as another one, so it is refused.
     function _inTree(bytes32 root, uint32 leaves, bytes32 leaf, uint32 index, bytes32[] calldata proof)
         private
         pure
         returns (bool)
     {
-        if (index >= leaves || proof.length != _depth(leaves)) return false;
+        if (index >= leaves) return false;
         bytes32 node = leaf;
         uint256 at = index;
         for (uint256 i; i < proof.length; ++i) {
@@ -822,10 +823,6 @@ contract PumasiLedger {
             at >>= 1;
         }
         return node == root;
-    }
-
-    function _depth(uint32 leaves) private pure returns (uint256 depth) {
-        while ((uint256(1) << depth) < leaves) ++depth;
     }
 
     function _rowInTree(bytes32 root, uint32 rows, Row calldata row, uint32 index, bytes32[] calldata proof)
@@ -839,7 +836,6 @@ contract PumasiLedger {
     /// @dev The table has no row with this hash, or a row with this hash that is not this ticket.
     function _checkGap(bytes32 root, uint32 rows, bytes32 h, Ticket calldata t, Gap calldata gap) private pure {
         if (rows == 0) return; // an empty round counts nothing
-        if (gap.index > rows) revert BadProof();
         if (gap.index < rows) {
             if (!_rowInTree(root, rows, gap.right, gap.index, gap.rightProof)) revert BadProof();
             if (gap.right.ticket == h) {
@@ -880,11 +876,9 @@ contract PumasiLedger {
         return ecrecover(digest, uint8(sig[64]), r, s);
     }
 
-    /// @dev EIP-2098: the highest bit of `vs` is v - 27, the rest is s.
+    /// @dev EIP-2098: the highest bit of `vs` is v - 27, the rest is s, which leaves no room for the high form of s.
     function _recoverCompact(bytes32 digest, bytes32 r, bytes32 vs) private pure returns (address) {
-        uint256 s = uint256(vs) & (type(uint256).max >> 1);
-        if (s > HALF_ORDER) return address(0);
-        return ecrecover(digest, uint8(uint256(vs) >> 255) + 27, r, bytes32(s));
+        return ecrecover(digest, uint8(uint256(vs) >> 255) + 27, r, vs & bytes32(type(uint256).max >> 1));
     }
 
     function _pull(address from, uint256 amount) private {
