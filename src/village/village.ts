@@ -550,7 +550,7 @@ export class Village extends EventEmitter {
       history: this.history,
       chain: {
         id: market.chain.chainId, block: Number(await market.chain.reader.getBlockNumber({ cacheTime: 0 })),
-        ledger: market.ledger.address, token: market.token.address, clerk: market.clerkWallet.address,
+        rpc: market.chain.url, ledger: market.ledger.address, token: market.token.address, clerk: market.clerkWallet.address,
       },
       hsp: { server: this.hsp.serverName, url: this.hsp.url, local: /127\.0\.0\.1|localhost/.test(this.hsp.url) },
       model: this.llm?.model ?? null,

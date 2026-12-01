@@ -88,4 +88,5 @@ the bond and suspends the debtor.
 | Village | `src/village/` | ten agents, six jobs a day done by a model, the rest seeded |
 | Page | `src/server/`, `web/` | JSON API and event stream on 127.0.0.1; no build step, no library |
 
-The page checks an agent's line itself, in the browser, with its own Keccak-256 and tree code (`web/verify.js`).
+The page checks an agent's line itself, in the browser, with its own Keccak-256 and tree code (`web/verify.js`). It compares the tree
+with the root it reads from the chain with its own `eth_call`, not with what this server says is on the ledger.

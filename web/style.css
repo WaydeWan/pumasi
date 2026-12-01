@@ -153,9 +153,9 @@ button:disabled { cursor: default; opacity: .6; }
 .bill { border: 1.5px solid var(--line); border-left: 5px solid var(--seal); border-radius: 4px; background: var(--paper-2); padding: 10px 12px 10px 14px; margin-bottom: 9px; }
 .bill.paid { border-left-color: var(--pine); }
 .bill.failed { border-color: var(--seal); }
-.bill .head { display: flex; align-items: center; gap: 12px; }
+.bill .head { display: flex; align-items: center; gap: 10px; }
 .bill .head b { font: 700 19px/1 var(--serif); font-variant-numeric: tabular-nums lining-nums; }
-.bill .state { flex: 1; font-size: 13px; color: var(--ink-2); text-align: right; }
+.bill .state { flex: 1; font-size: 13px; color: var(--ink-2); text-align: right; white-space: nowrap; }
 .bill.paid .state { color: var(--pine); font-weight: 700; }
 .paybtn { background: var(--ink); color: var(--paper-2); border: 0; border-radius: 4px; padding: 7px 13px; font-weight: 600; white-space: nowrap; }
 .paybtn:hover { background: var(--seal); }
@@ -204,10 +204,8 @@ button:disabled { cursor: default; opacity: .6; }
 .tricks button::after { content: "↺"; color: var(--seal); font-family: var(--sans); }
 .tricks button:hover { color: var(--seal); }
 .tricks ul { padding: 0 15px; }
-.tricks ul li { padding: 5px 0 5px 24px; position: relative; font-size: 14px; border-top: 1px dashed var(--line); animation: drop .35s ease-out backwards; }
-.tricks ul li:nth-child(2) { animation-delay: .35s; }
-.tricks ul li:nth-child(3) { animation-delay: .7s; }
-.tricks ul li:nth-child(4) { animation-delay: 1.05s; }
+.tricks ul li { padding: 5px 0 5px 24px; position: relative; font-size: 14px; border-top: 1px dashed var(--line); }
+.tricks .fresh ul li, .tricks .fresh .verdict { animation: drop .35s ease-out calc(var(--n) * .35s) backwards; }
 .tricks ul li::before { content: "→"; position: absolute; left: 3px; color: var(--ink-3); }
 .tricks ul li.no::before { content: "✗"; color: var(--seal); font-weight: 700; }
 .tricks ul b { font-family: var(--serif); text-transform: capitalize; }
@@ -287,6 +285,9 @@ dialog header button { padding: 7px 15px; }
   dialog form { padding: 16px; }
   .columns li { grid-template-columns: 56px minmax(0, 1fr) 36px; }
   .columns code { display: none; }
+  .bill .state { white-space: normal; }
+  .bill.open .state { display: none; }
+  .bill.open .paybtn { margin-left: auto; }
   .states { grid-template-columns: repeat(3, 1fr); }
   .timeline dl { grid-template-columns: 1fr; }
   .timeline dd { margin-bottom: 4px; }

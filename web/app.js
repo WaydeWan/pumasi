@@ -1,6 +1,6 @@
 import { LANGS, lang, setLang, t } from './i18n.js';
 import { MarketMap } from './map.js';
-import { checkBook } from './verify.js';
+import { checkBook, readRound } from './verify.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -278,17 +278,22 @@ function alertLine(error) {
 }
 
 // ------------------------------------------------------------------ try to cheat
-function renderCheats() {
+let cheatsDrawn = '';
+function renderCheats(fresh = null) {
+  const key = JSON.stringify([document.documentElement.lang, trying, [...cheatResults]]);
+  if (key === cheatsDrawn) return; // a scene that is still coming in is left alone
+  cheatsDrawn = key;
   const box = $('#cheats');
   box.innerHTML = `<p class="lead">${t('cheatIntro')}</p><ol class="tricks"></ol>`;
   for (const kind of CHEATS) {
     const li = document.createElement('li');
     const result = cheatResults.get(kind);
-    li.className = result ? 'played' : '';
+    // Only the scene that was just played comes in line by line.
+    li.className = kind === fresh ? 'fresh' : '';
     li.innerHTML = `<button type="button" data-cheat="${kind}" ${trying ? 'disabled' : ''}>${t(`c_${kind}`)}</button>
       ${trying === kind ? `<p class="trying">${t('trying')}</p>` : ''}
       ${result?.error ? `<p class="err">${esc(result.error)}</p>` : ''}
-      ${result?.steps ? `<ul>${result.steps.map((s) => `<li class="${s.ok ? '' : 'no'}"><b>${esc(agent(s.who)?.en ?? t(s.who))}</b> ${esc(sentence(s))}</li>`).join('')}</ul><p class="verdict">${t(result.verdict)}</p>` : ''}`;
+      ${result?.steps ? `<ul>${result.steps.map((s, i) => `<li class="${s.ok ? '' : 'no'}" style="--n:${i}"><b>${esc(agent(s.who)?.en ?? t(s.who))}</b> ${esc(sentence(s))}</li>`).join('')}</ul><p class="verdict" style="--n:${result.steps.length}">${t(result.verdict)}</p>` : ''}`;
     $('.tricks', box).append(li);
   }
 }
@@ -305,7 +310,7 @@ async function tryCheat(kind) {
   renderCheats();
   try { cheatResults.set(kind, await call('/api/cheat', { kind })); } catch (error) { cheatResults.set(kind, { error: error.message }); }
   trying = null;
-  renderCheats();
+  renderCheats(kind);
   $(`[data-cheat="${kind}"]`)?.closest('li').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
@@ -314,7 +319,10 @@ async function showBook(id) {
   bookOf = id;
   map.pick(id);
   const dialog = $('#book');
-  booksSeen = await (await fetch(`/api/agents/${id}/book`)).json();
+  const book = await (await fetch(`/api/agents/${id}/book`)).json();
+  // The root comes from the chain itself; only if that cannot be reached, from what the server says.
+  if (book.onChain) book.onChain = await readRound(S.chain, book.day).catch(() => ({ ...book.onChain, viaServer: true }));
+  booksSeen = book;
   renderBook();
   if (!dialog.open) dialog.showModal();
 }
@@ -337,7 +345,7 @@ function renderBook() {
     <div class="columns"><section><h3>${t('earned')} <b class="pos">+${cents(sum(work))}</b></h3><ol>${rows(work, 'debtor')}</ol></section>
       <section><h3>${t('spent')} <b class="neg">−${cents(sum(hired))}</b></h3><ol>${rows(hired, 'creditor')}</ol></section></div>
     <section class="proof"><h3>${t('verify')}</h3>${check ? `<ul>${line(check.sorted, t('v_sorted', { n: check.count }))}
-      ${line(check.root, check.onLedger ? t('v_root') : t('v_wait'))}
+      ${line(check.root, check.onLedger ? t(book.onChain.viaServer ? 'v_server' : 'v_root') : t('v_wait'))}
       ${line(check.proofs === book.tickets.length, t('v_proofs', { n: check.proofs }))}
       ${line(check.netOk, t('v_net', { net: plusMinus(check.net) }))}</ul>` : `<p>${t('verifyLater')}</p>`}</section></form>`;
 }

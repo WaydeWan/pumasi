@@ -169,6 +169,7 @@ const TOOLS = [
 class Gateway {
   readonly flows = new Map<string, Flow>();
   stopped = false;
+  private sending: Promise<unknown> = Promise.resolve();
   private readonly o: Required<GatewayOptions>;
   private readonly signer: LocalAccount;
   private readonly cartIds = new Set<string>();
@@ -519,7 +520,10 @@ class Gateway {
         ],
       });
       this.mark(flow, 'payment-processing');
-      flow.txHash = await chain.writer(executor).writeContract(request);
+      // One executor account pays for every flow: its transactions go out one after another, or two would take the same nonce.
+      const sent = this.sending.then(() => chain.writer(executor).writeContract(request));
+      this.sending = sent.catch(() => {});
+      flow.txHash = await sent;
       const receipt = await chain.reader.waitForTransactionReceipt({ hash: flow.txHash });
       if (receipt.status !== 'success') throw new Error('the transaction was reverted');
       this.mark(flow, 'payment-included');

@@ -45,11 +45,11 @@ checking it. The rest of the day is a seeded simulation and labelled as such.
 
 ### What is new
 
-- **Multilateral netting for agent payments.** Batching sees one pair of agents. Pumasi sees that A owes B, B owes C and C owes A. None of
-  the other projects in this hackathon nets, and we found no running system that does it for agent payments (there is a published
-  proposal from April 2026).
+- **Multilateral netting for agent payments.** Batching sees one pair of agents. Pumasi sees that A owes B, B owes C and C owes A. We found
+  no running system that does this for agent payments (there is a published proposal from April 2026).
 - **Nobody has to be trusted.** An agent owes something only if its own key signed the line or every ticket behind it. The ticket tree is
-  sorted, so a ticket can be proved to be in a round, or missing from it. A clerk that leaves out a stamped ticket pays for it.
+  sorted, so a ticket can be proved to be in a round, or missing from it. A clerk that leaves out a stamped ticket pays for it. The page
+  repeats the check in your browser, against a root the browser reads from the chain itself.
 - **Silence does not help.** An agent that stops answering is held to its own signed tickets; the contract computes its net itself.
 - **One pay box per debtor.** HSP needs one payment per debtor and day, whoever is owed, and the chain sees it arrive, so no payee can deny it.
 - **Try to cheat.** Seven buttons in the demo try to break it, against the same code and contract.

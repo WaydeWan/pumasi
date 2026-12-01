@@ -10,6 +10,8 @@ import { doLiveJob, LIVE_JOBS } from '../src/village/jobs.ts';
 import { openLlm, readSettings, type Llm } from '../src/village/llm.ts';
 import { Village, type BillView } from '../src/village/village.ts';
 import { offersFor, seeded, simulateJob, VILLAGERS } from '../src/village/villagers.ts';
+// @ts-expect-error plain JavaScript, also loaded by the page
+import { readRound } from '../web/verify.js';
 
 test('every service a villager needs is offered by somebody else', () => {
   for (const v of VILLAGERS) {
@@ -139,6 +141,9 @@ describe('a whole village day', { skip }, () => {
     assert.equal((await village.market.ledger.round(1n)).root, round.root);
     const book = await village.book('ondal');
     assert.equal(book.onChain!.root, book.statement!.root);
+    const { chain } = await village.state();
+    assert.deepEqual(await readRound(chain, book.day), { root: round.root, tickets: round.tickets }); // as the page asks
+    await assert.rejects(readRound({ ...chain, ledger: chain.token }, book.day), /did not answer/);
     assert.ok(book.tickets.every(t => t.index >= 0));
     assert.equal(book.statement!.net, book.tickets.reduce((sum, t) => sum + (t.creditor === 'ondal' ? t.cents : -t.cents), 0));
   });
@@ -154,7 +159,7 @@ describe('a whole village day', { skip }, () => {
     assert.equal(suspended, false);
   });
 
-  test('a declined bill stays open, then every bill is paid through HSP and the round clears', async () => {
+  test('a declined bill stays open, then all bills are paid through HSP at the same moment and the round clears', async () => {
     const [first] = village.bills;
     const until = async (check: () => boolean) => {
       for (let i = 0; i < 400 && !check(); i++) await new Promise(done => setTimeout(done, 25));
@@ -168,14 +173,15 @@ describe('a whole village day', { skip }, () => {
     assert.equal(first.status, 'open');
     assert.equal(first.error, 'declined');
 
-    for (const bill of village.bills as BillView[]) {
-      const done = village.payBill(bill.debtor);
-      await until(() => bill.status === 'approve-sign');
+    const bills = village.bills as BillView[];
+    const done = bills.map(bill => village.payBill(bill.debtor));
+    for (const step of ['sign', 'submit'] as const) {
+      await until(() => bills.every(bill => bill.status === `approve-${step}`));
+      for (const bill of bills) village.answer(bill.debtor, step, true);
+    }
+    await Promise.all(done);
+    for (const bill of bills) {
       assert.equal(bill.card!.payTo.toLowerCase(), bill.box.toLowerCase());
-      village.answer(bill.debtor, 'sign', true);
-      await until(() => bill.status === 'approve-submit');
-      village.answer(bill.debtor, 'submit', true);
-      await done;
       assert.equal(bill.error, undefined);
       assert.equal(bill.status, 'paid');
       assert.equal(bill.payment!.status, 'payment-finalized');

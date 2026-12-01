@@ -90,6 +90,19 @@ export function inTree(root, count, leaf, index, proof) {
   return node === root.toLowerCase();
 }
 
+/** Asks the chain for a committed round, past the server: rounds(uint64) gives the root and the number of tickets first. */
+export async function readRound({ rpc, ledger }, day, ask = fetch) {
+  const selector = toHex(keccak256(new TextEncoder().encode('rounds(uint64)'))).slice(0, 10);
+  const call = { to: ledger, data: selector + BigInt(day).toString(16).padStart(64, '0') };
+  const answer = await ask(rpc, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [call, 'latest'] }),
+  });
+  const { result } = await answer.json();
+  if (!/^0x[0-9a-f]{128,}$/i.test(result ?? '')) throw new Error('the chain did not answer');
+  return { root: '0x' + result.slice(2, 66), tickets: Number(BigInt('0x' + result.slice(66, 130))) };
+}
+
 /** The four checks an agent makes before it signs, repeated here on what the server sent and what the ledger holds. */
 export function checkBook(book) {
   const { statement, onChain, tickets, agent } = book;

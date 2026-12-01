@@ -41,7 +41,11 @@ export class MarketMap {
     new ResizeObserver(() => this.layout()).observe(root);
     this.layout();
     this.texts();
-    const frame = (now) => { this.draw(now); requestAnimationFrame(frame); };
+    // Drawn only while something moves.
+    const frame = (now) => {
+      if (this.dirty || this.slips.length) { this.dirty = false; this.draw(now); }
+      requestAnimationFrame(frame);
+    };
     requestAnimationFrame(frame);
   }
 
@@ -70,6 +74,7 @@ export class MarketMap {
       stall.style.top = `${agent.y}px`;
     }
     this.land = this.paintLand();
+    this.dirty = true;
   }
 
   at(id) { return this.agents.find((a) => a.id === id); }
@@ -83,6 +88,7 @@ export class MarketMap {
     this.mode = 'work';
     this.fade = 1;
     this.planIn = 0;
+    this.dirty = true;
     this.caption.classList.remove('on');
     this.setNets(Object.fromEntries(this.agents.map((a) => [a.id, 0])));
   }
@@ -103,6 +109,7 @@ export class MarketMap {
   add(job) {
     const key = `${job.hirer}>${job.provider}`;
     this.flows.set(key, (this.flows.get(key) ?? 0) + job.cents);
+    this.dirty = true;
   }
 
   /** The hirer's promise travels to the one who did the work. */
@@ -121,10 +128,11 @@ export class MarketMap {
     this.flows.clear();
     this.mode = 'plan';
     this.planIn = 1;
+    this.dirty = true;
     this.say(jobs);
   }
 
-  settle(debtor) { this.paid.add(debtor); }
+  settle(debtor) { this.paid.add(debtor); this.dirty = true; }
 
   say(text, small = '') {
     this.caption.innerHTML = '';
@@ -162,10 +170,12 @@ export class MarketMap {
       const circle = findCircle(this.flows);
       if (!circle) break;
       this.glow = new Set(circle.edges);
+      this.dirty = true;
       const time = i < 4 ? 620 : i < 8 ? 360 : 150;
       await sleep(time * 0.45);
       await this.shrink([circle], time * 0.55, () => this.say(t('an_circles'), count()));
       this.glow = null;
+      this.dirty = true;
     }
     await sleep(500);
 
@@ -174,6 +184,7 @@ export class MarketMap {
     await this.tween(1500, (k) => { this.fade = 1 - k; this.planIn = k; });
     this.flows.clear();
     this.mode = 'plan';
+    this.dirty = true;
     this.say(final);
   }
 
@@ -201,6 +212,7 @@ export class MarketMap {
       const tick = (now) => {
         const k = Math.min(1, (now - start) / ms);
         step(ease(k));
+        this.dirty = true;
         if (k < 1) requestAnimationFrame(tick);
         else done();
       };
@@ -293,7 +305,8 @@ export class MarketMap {
         const taken = [];
         for (const p of this.plan) {
           const curve = this.curve(p.from, p.to, 10);
-          const free = (q) => taken.every((o) => Math.abs(o.x - q.x) > 66 * scale || Math.abs(o.y - q.y) > 30 * scale);
+          const free = (q) => taken.every((o) => Math.abs(o.x - q.x) > 66 * scale || Math.abs(o.y - q.y) > 30 * scale)
+            && this.agents.every((o) => Math.abs(o.x - q.x) > 92 * scale || Math.abs(o.y - q.y) > 80 * scale);
           const spot = [0.46, 0.36, 0.56, 0.28, 0.66, 0.2].map((k) => this.point(curve, k)).find(free) ?? this.point(curve, 0.46);
           taken.push(spot);
           this.tag(g, spot, money(p.cents), this.paid.has(p.from) ? PINE : SEAL, scale);
