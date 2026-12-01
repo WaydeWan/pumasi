@@ -145,7 +145,8 @@ contract PumasiLedger {
     }
 
     // ------------------------------------------------------------------ constants
-    uint64 public constant MIN_PAY_WINDOW = 1 hours;
+    /// @notice A day at least, so that nobody is suspended because its owner slept, whoever commits the round.
+    uint64 public constant MIN_PAY_WINDOW = 1 days;
     uint64 public constant MAX_PAY_WINDOW = 7 days;
     /// @notice Longer than the longest day plus the longest pay window, so a bond cannot leave mid-round.
     uint64 public constant LEAVE_DELAY = 14 days;
@@ -261,7 +262,7 @@ contract PumasiLedger {
     }
 
     // ------------------------------------------------------------------ agents and bonds
-    /// @param signer Hot key that signs tickets, lines and receipts. It can never move the bond.
+    /// @param signer Hot key that signs tickets, lines and receipts. It cannot withdraw the bond, but its tickets spend it.
     function register(address signer, uint128 bond) external nonReentrant {
         Agent storage a = _agents[msg.sender];
         if (a.registered) revert AlreadyRegistered();
@@ -344,7 +345,8 @@ contract PumasiLedger {
         emit ClerkBond(clerkBond);
     }
 
-    /// @notice The clerk's bond can only leave if the clerk commits nothing for LEAVE_DELAY: a round voids the request.
+    /// @notice The clerk can only withdraw its bond if it commits nothing for LEAVE_DELAY: a round voids the request. The
+    ///         bond is for its mistakes. A dishonest clerk could claim it with a ticket it made up (see claimOmitted).
     function requestClerkLeave(uint128 amount) external {
         if (msg.sender != clerk) revert NotAllowed();
         if (amount > clerkBond) revert BadAmount();
@@ -578,8 +580,8 @@ contract PumasiLedger {
     }
 
     /// @notice After the deadline the payees are paid from the debtor's bond and the debtor is suspended.
-    ///         Money that did reach the pay box counts first, so a payer who paid is never defaulted. A box that
-    ///         the token does not let empty cannot hold up the payees.
+    ///         Money that did reach the pay box counts first, so a payer who paid is not defaulted, unless the token
+    ///         does not let the box be emptied: that cannot hold up the payees, and the money in it stays the debtor's.
     function claimDefault(uint64 day, address debtor) external nonReentrant {
         uint256 due = _openBill(day, debtor);
         if (block.timestamp <= rounds[day].payBy) revert TooEarly();

@@ -347,6 +347,119 @@ contract PumasiLedgerReviewTest is Base {
         assertEq(usdc.balanceOf(address(ledger)), uint256(ledger.totalBond()) + ledger.clerkBond(), "bonds");
     }
 
+    // ------------------------------------------------------------------ the second review
+    /// @dev Neither a stranger who closes an old day nor the clerk can give a debtor an hour.
+    function testEverybodyHasADayToPay() public {
+        plant(_one(0, 3, uint128(2 * USD), 1));
+        PumasiLedger.Pay[] memory plan = _pays(0, 3, uint128(2 * USD));
+        PumasiLedger.Party[] memory p = _quiet();
+        (bytes32[] memory h, uint256[] memory e, PumasiLedger.Shown[] memory sh) = (hashes(), entriesFor(p), shownFor(p));
+        vm.warp(block.timestamp + 3 days + 1);
+        address[2] memory who = [clerk, address(0xBAD)];
+        for (uint256 i; i < 2; ++i) {
+            uint64 by = uint64(block.timestamp + 1 days - 1);
+            vm.prank(who[i]);
+            vm.expectRevert(PumasiLedger.BadDeadline.selector);
+            ledger.commitRound(1, by, h, e, p, sh, plan);
+        }
+        uint64 soon = payBySoon();
+        vm.prank(address(0xBAD));
+        ledger.commitRound(1, soon, h, e, p, sh, plan);
+        vm.warp(soon);
+        vm.expectRevert(PumasiLedger.TooEarly.selector);
+        ledger.claimDefault(1, accounts[0]);
+    }
+
+    function testATicketOfAnEarlierDayCannotBeShownAgain() public {
+        plant(_one(0, 3, uint128(2 * USD), 1));
+        PumasiLedger.Pay[] memory plan = _pays(0, 3, uint128(2 * USD));
+        PumasiLedger.Party[] memory p = _quiet();
+        commit(payBySoon(), p, plan);
+        (bytes32[] memory h, uint256[] memory e, PumasiLedger.Shown[] memory sh) = (hashes(), entriesFor(p), shownFor(p));
+        uint64 by = payBySoon();
+        vm.prank(clerk);
+        vm.expectRevert(abi.encodeWithSelector(PumasiLedger.BadTicket.selector, 0));
+        ledger.commitRound(2, by, h, e, p, sh, plan);
+    }
+
+    function testOnlyTheClerksOwnRoundVoidsItsRequestToLeave() public {
+        vm.prank(clerk);
+        ledger.requestClerkLeave(uint128(50 * USD));
+        vm.warp(block.timestamp + 3 days + 1);
+        uint64 by = payBySoon();
+        vm.prank(address(0xBAD));
+        ledger.commitRound(
+            1,
+            by,
+            new bytes32[](0),
+            new uint256[](0),
+            new PumasiLedger.Party[](0),
+            new PumasiLedger.Shown[](0),
+            new PumasiLedger.Pay[](0)
+        );
+        vm.warp(block.timestamp + 11 days);
+        vm.prank(clerk);
+        ledger.clerkLeave();
+        assertEq(ledger.clerkBond(), 0, "a stranger cannot keep it");
+    }
+
+    function testASuspendedAgentOwesNothingWhenItReturns() public {
+        _commitOne();
+        _commitOne(); // a second bill, of day 2
+        vm.warp(block.timestamp + 1 days + 1);
+        ledger.claimDefault(1, accounts[0]);
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(accounts[0]);
+        vm.expectRevert(PumasiLedger.ObligationsOpen.selector);
+        ledger.reinstate();
+        vm.prank(accounts[0]);
+        ledger.payDirect(2, 0);
+        vm.prank(accounts[0]);
+        ledger.reinstate();
+        assertEq(ledger.headroom(accounts[0]), BOND - 2 * USD, "back");
+    }
+
+    function testASuspendedAgentNeedsABondToReturn() public {
+        bytes32 root = plant(_one(0, 3, BOND, 1));
+        uint64 by = payBySoon();
+        PumasiLedger.Pay[] memory plan = _pays(0, 3, BOND);
+        int128[] memory nets = new int128[](4);
+        (nets[0], nets[3]) = (-_i(BOND), _i(BOND));
+        commit(by, parties(nets, root, 1, by, plan), plan);
+        vm.warp(uint256(by) + 1);
+        ledger.claimDefault(1, accounts[0]);
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(accounts[0]);
+        vm.expectRevert(PumasiLedger.BadAmount.selector);
+        ledger.reinstate();
+        vm.prank(accounts[0]);
+        ledger.addBond(1);
+        vm.prank(accounts[0]);
+        ledger.reinstate();
+    }
+
+    function testMoneyThatCannotBeSentIsNotForgotten() public {
+        _commitOne();
+        usdc.setBlocked(accounts[3], true);
+        vm.prank(accounts[0]);
+        ledger.payDirect(1, 0);
+        vm.prank(accounts[3]);
+        vm.expectRevert(PumasiLedger.TokenFailed.selector);
+        ledger.withdrawOwed(accounts[3]); // still blocked
+        assertEq(ledger.owed(accounts[3]), 2 * USD, "still owed");
+    }
+
+    function testABondThatDoesNotArriveIsNotCounted() public {
+        address poor = address(0xB00);
+        vm.prank(poor);
+        vm.expectRevert(PumasiLedger.TokenFailed.selector);
+        ledger.register(vm.addr(77), 1);
+        PumasiLedger other = new PumasiLedger(address(new FalseToken()), clerk);
+        vm.prank(poor);
+        vm.expectRevert(PumasiLedger.TokenFailed.selector);
+        other.register(vm.addr(77), 1);
+    }
+
     function _commitOne() private {
         bytes32 root = plant(_one(0, 3, uint128(2 * USD), 1));
         uint64 by = payBySoon();
@@ -354,6 +467,21 @@ contract PumasiLedgerReviewTest is Base {
         int128[] memory nets = new int128[](4);
         (nets[0], nets[3]) = (-_i(2 * USD), _i(2 * USD));
         commit(by, parties(nets, root, 1, by, plan), plan);
+    }
+}
+
+/// @dev A token that says no instead of reverting.
+contract FalseToken {
+    function balanceOf(address) external pure returns (uint256) {
+        return 0;
+    }
+
+    function transfer(address, uint256) external pure returns (bool) {
+        return false;
+    }
+
+    function transferFrom(address, address, uint256) external pure returns (bool) {
+        return false;
     }
 }
 

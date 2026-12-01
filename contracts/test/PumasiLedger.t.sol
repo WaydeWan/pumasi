@@ -591,7 +591,7 @@ contract PumasiLedgerTest is Base {
         bytes memory reason = abi.encodeWithSelector(PumasiLedger.BadDeadline.selector);
         PumasiLedger.Party[] memory p = new PumasiLedger.Party[](0);
         PumasiLedger.Pay[] memory plan = new PumasiLedger.Pay[](0);
-        _rejected(reason, uint64(block.timestamp + 59 minutes), p, plan);
+        _rejected(reason, uint64(block.timestamp + 1 days - 1), p, plan);
         _rejected(reason, uint64(block.timestamp + 8 days), p, plan);
     }
 
