@@ -268,8 +268,8 @@ ${sizes}
 ${money}
 "Cash to pay every job at once" is the sum of how deep each agent is in the red at its worst moment of the day. "Bonds for Pumasi" is
 everything the agents order between two clearings (two a day in this table, and the bills paid in between): the clerk stamps a ticket
-only if the debtor's bond covers all of its open orders, because nobody knows yet which of them will cancel. So **Pumasi needs more
-money than paying at once.** What it saves is payments, approvals and money that moves. Against prepaid channels it has one bond for
+only if the debtor's bond covers all of its open orders, because nobody knows yet which of them will cancel. The bills are paid on
+top of that. So **Pumasi needs more money than paying at once.** What it saves is payments, approvals and money that moves. Against prepaid channels it has one bond for
 every partner instead of a deposit for each, and clearing more often makes it smaller.
 
 ## Gas
