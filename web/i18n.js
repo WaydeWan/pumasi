@@ -216,16 +216,16 @@ const TEXT = {
   route: ['route', '길찾기', '路线'], caption: ['caption', '사진 설명', '图片说明'], review: ['code review', '코드 리뷰', '代码审查'],
   factcheck: ['fact check', '사실 확인', '事实核查'], schedule: ['schedule', '일정', '日程'], clean: ['clean data', '데이터 정리', '整理数据'],
   draw: ['drawing brief', '그림 시안', '插画草案'],
-  need_open: ['needs an open market', '장이 열려 있어야 함', '需要先开市'],
-  need_rest: ['when the jobs are done', '일이 끝난 뒤', '等活干完'],
-  need_wait: ['when the payment is done', '결제가 끝난 뒤', '等付款结束'],
-  need_bill: ['needs an unpaid bill', '안 낸 계산서가 있어야 함', '需要一张未付账单'],
+  need_open: ['market closed', '장이 닫힘', '没开市'],
+  need_rest: ['jobs running', '일하는 중', '还在干活'],
+  need_wait: ['payment running', '결제 중', '正在付款'],
+  need_bill: ['no unpaid bill', '안 낸 청구서 없음', '没有未付账单'],
   // what the server answers when a button comes too early
   'open the market first': ['Open the market first.', '먼저 장을 여세요.', '请先开市。'],
   'let the agents trade first': ['Let the agents trade first.', '먼저 에이전트들이 일하게 하세요.', '请先让智能体们干活。'],
   'wait until the jobs of the day are done': ['Wait until the jobs of the day are done.', '오늘 일이 끝날 때까지 기다리세요.', '请等今天的活干完。'],
   'wait until the payment in progress is finished': ['Wait until the payment in progress is finished.', '진행 중인 결제가 끝날 때까지 기다리세요.', '请等正在进行的付款结束。'],
-  'clear the market first and leave a bill unpaid': ['Clear the market first and leave a bill unpaid.', '먼저 셈을 하고 계산서 하나를 남겨 두세요.', '请先清账，并留一张没付的账单。'],
+  'clear the market first and leave a bill unpaid': ['Clear the market first and leave a bill unpaid.', '먼저 셈을 하고 청구서 하나를 남겨 두세요.', '请先清账，并留一张没付的账单。'],
   lost: ['The demo has stopped. Start it again with npm run demo.', '데모가 멈췄습니다. npm run demo로 다시 시작하세요.', '演示已停止，请用 npm run demo 重新启动。'],
 };
 

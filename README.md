@@ -73,9 +73,10 @@ Details, and what is **not** covered, are in [docs/SECURITY.md](docs/SECURITY.md
 ## What is real and what is simulated
 
 - **Real:** the ledger contract, tickets, stamps, netting, proofs, bonds, defaults; the MCP client and payment agent for HSP's
-  eight tools; EIP-712/EIP-3009 payments executed on a chain; six jobs a day done by a language model when you give it a key.
-- **Simulated:** the chain is a local one (anvil) with test USDC. Most of the 300 jobs of a day come from a seeded generator and
-  are labelled *simulated job*. Without a model key the six real jobs get fixed answers, and the page says so.
+  eight tools; EIP-712/EIP-3009 payments executed on a local chain; six jobs a day done by a language model when you give it a key.
+- **Simulated:** the chain is a private one on your machine (anvil, started empty, not a fork) with test USDC. **Nothing here reads
+  or writes HSK Chain.** 300 of the 306 jobs of a day come from a seeded generator and are labelled *simulated job*. Without a
+  model key the six real jobs get fixed answers, and the page says so.
 - **HSP:** `npm run demo` pays through a **local gateway we wrote**, which implements the eight tools and the documented checks.
   HashKey's QA server answers only networks on its allowlist; from ours it answers 403, so **nothing here has been run against
   HSP QA**. The client is the same for both (`HSP_URL=… npm run hsp:check`).

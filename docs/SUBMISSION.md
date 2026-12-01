@@ -66,7 +66,8 @@ with the bill on the ledger. The payees' agents sign receipts that carry HSP's `
 
 - Real and tested: the ledger contract (84 contract tests with fuzzing and three invariants), tickets, netting, proofs, agent SDK, clerk, MCP
   client and payment agent (75 TypeScript tests). Payments are real EIP-3009 transactions on a local chain.
-- Simulated: the chain is local, the USDC is a test token, most jobs of a day are generated.
+- Simulated: the chain is a private local one (started empty, not a fork), the USDC is a test token, 300 of the 306 jobs of a day are
+  generated. Nothing here reads or writes HSK Chain.
 - HSP: the demo pays through a **local gateway we wrote** to the guide and the HashKey Merchant documentation. HSP QA answers only
   allowlisted networks and answered 403 to ours, so **nothing has been run against HSP QA yet**. The same client is ready for it
   (`npm run hsp:check`).
