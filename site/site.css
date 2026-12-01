@@ -1,0 +1,33 @@
+/* What the public page adds around the demo: the label that stays on top, and the block below. */
+:root { --bar: 40px; }
+html { scroll-padding-top: var(--bar); }
+body { display: block; height: auto; }
+.bar {
+  position: sticky; top: 0; z-index: 8; min-height: var(--bar); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 18px;
+  padding: 7px 18px; background: var(--ink); color: #fbf6ea; font: 600 14px/1.4 var(--sans); text-align: center;
+}
+.bar p::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 9px; border: 2px solid #e2a79f; border-radius: 50%; }
+.bar a, .bar a:visited { color: #f3d9a4; }
+.bar a:focus-visible { outline-color: #f3d9a4; }
+.bar nav { display: flex; gap: 18px; }
+.stage { height: calc(100vh - var(--bar)); height: calc(100dvh - var(--bar)); min-height: 620px; display: flex; flex-direction: column; }
+.about { border-top: 2px solid var(--ink); padding: 34px 28px 46px; background: rgba(251, 246, 234, .72); }
+.about > div { max-width: 980px; margin: 0 auto; display: grid; gap: 14px; }
+.about h2 { font-size: 30px; }
+.about h2 i { font: 600 21px/1 var(--sans); color: var(--ink-2); margin-left: 6px; }
+.about p { font-size: 16.5px; line-height: 1.62; color: var(--ink-2); max-width: 78ch; }
+.about .first { font-size: 19px; color: var(--ink); }
+.about a { color: var(--seal-2); }
+.about code { background: var(--paper-2); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
+.about .small { font-size: 13.5px; color: var(--ink-3); }
+#video { aspect-ratio: 16 / 9; width: min(100%, 860px); }
+#video iframe { width: 100%; height: 100%; border: 1.5px solid var(--ink); border-radius: 5px; }
+@media (max-width: 1020px) {
+  .stage { height: auto; min-height: 0; }
+}
+@media (max-width: 640px) {
+  :root { --bar: 78px; }
+  .bar { font-size: 12.5px; padding: 6px 12px; }
+  .about { padding: 26px 16px 34px; }
+  .about .first { font-size: 17.5px; }
+}

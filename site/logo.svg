@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Pumasi">
+  <defs>
+    <filter id="rough" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.028" numOctaves="2" seed="11" result="n" />
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="9" />
+    </filter>
+  </defs>
+  <g filter="url(#rough)">
+    <rect x="30" y="30" width="452" height="452" rx="62" fill="#b03026" />
+    <rect x="56" y="56" width="400" height="400" rx="44" fill="none" stroke="#f8efdc" stroke-width="9" />
+    <!-- 품, cut like a seal: ㅍ over ㅜ over ㅁ -->
+    <g fill="none" stroke="#f8efdc" stroke-width="30" stroke-linecap="square">
+      <path d="M132 122H380" />
+      <path d="M199 122V204M313 122V204" />
+      <path d="M124 204H388" />
+      <path d="M100 262H412" />
+      <path d="M256 262V316" />
+      <path d="M160 330H352V404H160Z" />
+    </g>
+  </g>
+</svg>
