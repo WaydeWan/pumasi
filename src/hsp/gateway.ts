@@ -187,6 +187,11 @@ class Gateway {
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
     try {
+      // Payment agents are programs. A web page that finds this port has no business here.
+      const { host, origin } = req.headers;
+      if (origin !== undefined || ![`127.0.0.1:${this.o.port}`, `localhost:${this.o.port}`].includes(host ?? '')) {
+        return reply(403, { error: 'not for web pages' });
+      }
       if (req.method === 'GET' && req.url === '/health') return reply(200, { status: 'ok' });
       if (req.method !== 'POST') return reply(405, { error: 'POST only' });
       const message = JSON.parse(await readBody(req)) as { id?: number; method: string; params?: Record<string, unknown> };
